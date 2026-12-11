@@ -14,7 +14,7 @@ Usage:
   toryo status [--config <path>]                Show metrics and agent states
   toryo dashboard [--config <path>]             Open real-time web dashboard
   toryo history [--config <path>]                Show score trend chart
-  toryo demo                                     Run a simulated cycle (no AI tools needed)
+  toryo demo [--review-gate]                     Run a simulated cycle or a scripted review check
   toryo export [--config <path>]                 Export results as markdown report
   toryo check [--config <path>]                 Validate config and check tools
   toryo init                                    Create example config + specs
@@ -61,7 +61,12 @@ async function main() {
       await historyCommand(args.slice(1));
       break;
     case 'demo':
-      await demoCommand();
+      if (args[1] === '--review-gate') {
+        const { renderReviewGateDemo } = await import('./review-gate-demo.js');
+        console.log(renderReviewGateDemo());
+      } else {
+        await demoCommand();
+      }
       break;
     default:
       console.error(`Unknown command: ${command}`);
