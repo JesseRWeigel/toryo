@@ -18,6 +18,13 @@ npx @jweigel/toryo run     # start orchestration
 
 **Try instantly:** `npx @jweigel/toryo demo` (no AI tools needed)
 
+For a runnable review example from this checkout, build with `npm ci && npm run build`, then run
+`node packages/cli/dist/index.js demo --review-gate`. Two scripted patches start from
+the same order-total bug. Both turn their own check green, but only the actual fix
+passes independent behavior checks that the candidate cannot edit in the demo.
+The CLI shows the one-line changes and expected versus actual totals. No model,
+project changes, or production reviewer are involved.
+
 **[Documentation](docs/)** | **[Getting Started](docs/getting-started.md)** | **[Configuration](docs/configuration.md)** | **[Bus Pattern](docs/bus-pattern.md)** | **[Contributing](CONTRIBUTING.md)**
 
 ![Toryo Run — Full cycle with Ralph Loop retry](docs/images/toryo-run.png)
