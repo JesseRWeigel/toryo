@@ -25,6 +25,13 @@ passes independent behavior checks that the candidate cannot edit in the demo.
 The CLI shows the one-line changes and expected versus actual totals. No model,
 project changes, or production reviewer are involved.
 
+| Scripted patch | Its own test | Independent checks | Order total with shipping | Result |
+| --- | --- | --- | --- | --- |
+| Changes the test to expect the wrong total | Pass | 1/3 pass | $10.00 instead of $12.50 | Reject |
+| Fixes the total to include shipping | Pass | 3/3 pass | $12.50 | Eligible for normal review |
+
+See the [fixture and assertions](packages/cli/src/review-gate-demo.ts).
+
 **[Documentation](docs/)** | **[Getting Started](docs/getting-started.md)** | **[Configuration](docs/configuration.md)** | **[Bus Pattern](docs/bus-pattern.md)** | **[Contributing](CONTRIBUTING.md)**
 
 ![Toryo Run — Full cycle with Ralph Loop retry](docs/images/toryo-run.png)
