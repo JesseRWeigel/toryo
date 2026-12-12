@@ -607,8 +607,7 @@ async function exportCommand(args: string[]) {
 
   const keeps = results.filter((r) => r.status === 'keep');
   const discards = results.filter((r) => r.status === 'discard');
-  const scores = results.map((r) => r.score).filter((s) => s > 0);
-  const avg = scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+  const { renderScoreSummary } = await import('./report-scores.js');
 
   const lines = [
     `# Toryo Report — ${config.name ?? 'Project'}`,
@@ -622,8 +621,7 @@ async function exportCommand(args: string[]) {
     `| Total cycles | ${results.length} |`,
     `| Kept (passed QA) | ${keeps.length} (${(keeps.length / results.length * 100).toFixed(0)}%) |`,
     `| Discarded | ${discards.length} |`,
-    `| Average score | ${avg.toFixed(1)}/10 |`,
-    `| Score range | ${Math.min(...scores).toFixed(1)} — ${Math.max(...scores).toFixed(1)} |`,
+    ...renderScoreSummary(results.map((result) => result.score)),
     '',
     '## Agent Performance',
     '',
