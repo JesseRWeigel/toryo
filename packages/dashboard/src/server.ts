@@ -254,27 +254,29 @@ async function pushFullState() {
   });
 }
 
-// Watch the output directory for changes
-if (existsSync(OUTPUT_DIR)) {
-  const watcher = watch([METRICS_FILE, RESULTS_FILE], {
-    ignoreInitial: true,
-    awaitWriteFinish: { stabilityThreshold: 300, pollInterval: 100 },
-  });
+// Make first-run monitoring work even when no agent has created its output yet.
+await mkdir(OUTPUT_DIR, { recursive: true });
+const watcher = watch([METRICS_FILE, RESULTS_FILE], {
+  ignoreInitial: true,
+  awaitWriteFinish: { stabilityThreshold: 300, pollInterval: 100 },
+});
 
-  watcher.on('change', async (path) => {
-    console.log(`[dashboard] File changed: ${path}`);
-    await pushFullState();
-  });
+watcher.on('change', async (path) => {
+  console.log(`[dashboard] File changed: ${path}`);
+  await pushFullState();
+});
 
-  watcher.on('add', async (path) => {
-    console.log(`[dashboard] File added: ${path}`);
-    await pushFullState();
-  });
+watcher.on('add', async (path) => {
+  console.log(`[dashboard] File added: ${path}`);
+  await pushFullState();
+});
 
-  console.log(`[dashboard] Watching ${OUTPUT_DIR} for changes`);
-} else {
-  console.log(`[dashboard] Output dir ${OUTPUT_DIR} does not exist yet — no file watching`);
-}
+// Do not accept browser connections until initial watch registration is complete.
+await new Promise<void>((resolve, reject) => {
+  watcher.once('ready', resolve);
+  watcher.once('error', reject);
+});
+console.log(`[dashboard] Watching ${OUTPUT_DIR} for changes`);
 
 // --- Start server ---
 
