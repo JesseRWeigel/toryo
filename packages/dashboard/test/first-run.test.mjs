@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { appendFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+
+function withTimeout(promise, description, timeout = 10000) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(description)), timeout);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+test('a dashboard opened before the first run receives the first results without a reload', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'toryo-dashboard-test-'));
+  const output = join(root, 'not-yet-created');
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
+    cwd: new URL('..', import.meta.url),
+    env: { ...process.env, TORYO_DASH_PORT: '0', TORYO_OUTPUT_DIR: output },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let socket;
+  t.after(async () => {
+    socket?.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      await once(child, 'exit');
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  let stdout = '';
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const port = await withTimeout(new Promise((resolve, reject) => {
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      const match = stdout.match(/http:\/\/localhost:(\d+)/);
+      if (match) resolve(Number(match[1]));
+    });
+    child.once('error', reject);
+    child.once('exit', (code) => reject(new Error(`Dashboard exited ${code}: ${stderr}`)));
+  }), 'Dashboard did not start');
+
+  const firstMetrics = { cyclesCompleted: 1, totalTasks: 1, successRate: 1, agents: {} };
+  socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  const waitForCycle = (cycle) => new Promise((resolve) => {
+    const onMessage = ({ data }) => {
+      const state = JSON.parse(data);
+      if (state.type === 'state:full' && state.metrics?.cyclesCompleted === cycle &&
+          state.results?.length === cycle) {
+        socket.removeEventListener('message', onMessage);
+        resolve(state);
+      }
+    };
+    socket.addEventListener('message', onMessage);
+  });
+  const firstState = waitForCycle(1);
+  await withTimeout(once(socket, 'open'), 'WebSocket did not open');
+  assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/api/results`)).json(), []);
+  await mkdir(output, { recursive: true });
+  await writeFile(join(output, 'metrics.json'), JSON.stringify(firstMetrics));
+  await writeFile(join(output, 'results.tsv'), [
+    'timestamp\tcycle\ttask\tagent\tscore\tstatus\tdescription',
+    '2026-12-22T00:00:00Z\t1\ttask-1\tagent-1\t7.5\tkeep\tSynthetic completion',
+    '',
+  ].join('\n'));
+  const state = await withTimeout(firstState, 'Connected dashboard never received first run results');
+  assert.deepEqual(state.metrics, firstMetrics);
+  assert.equal(state.results[0].description, 'Synthetic completion');
+
+  const secondState = waitForCycle(2);
+  const secondMetrics = { ...firstMetrics, cyclesCompleted: 2, totalTasks: 2 };
+  await writeFile(join(output, 'metrics.json'), JSON.stringify(secondMetrics));
+  await appendFile(join(output, 'results.tsv'),
+    '2026-12-22T00:01:00Z\t2\ttask-2\tagent-1\t8.0\tkeep\tSecond completion\n');
+  const updated = await withTimeout(secondState, 'Connected dashboard never received updated results');
+  assert.deepEqual(updated.metrics, secondMetrics);
+  assert.equal(updated.results[1].description, 'Second completion');
+});

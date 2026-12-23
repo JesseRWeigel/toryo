@@ -6,7 +6,8 @@
   "scripts": {
     "build": "tsup src/server.ts --format esm --outDir dist && cp src/client.html dist/client.html",
     "dev": "tsx watch src/server.ts",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "test": "node --experimental-websocket --test test/*.test.mjs"
   },
   "dependencies": {
     "hono": "^4.7.0",
