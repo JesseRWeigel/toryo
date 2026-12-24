@@ -28,6 +28,11 @@ describe('validateConfig', () => {
     expect(result.config!.ratchet.gitStrategy).toBe('commit-revert');
     expect(result.config!.delegation.initialTrust).toBe(0.5);
     expect(result.config!.delegation.scoreWindow).toBe(50);
+    expect(result.config!.delegation.levels).toEqual({
+      supervised: { trustRange: [0, 0.6] },
+      guided: { trustRange: [0.6, 0.8], minTasks: 5 },
+      autonomous: { trustRange: [0.8, 1.0], minTasks: 10 },
+    });
   });
 
   it('rejects empty agents', () => {
