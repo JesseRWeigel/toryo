@@ -7,7 +7,7 @@ const KNOWN_PROVIDERS = ['ntfy', 'slack', 'discord', 'webhook', 'none'];
 const AgentProfileSchema = z.object({
   adapter: z.string().refine(
     (v) => KNOWN_ADAPTERS.includes(v),
-    (v) => ({ message: `Unknown adapter "${v}". Available: ${KNOWN_ADAPTERS.join(', ')}` }),
+    { error: (issue) => `Unknown adapter "${issue.input}". Available: ${KNOWN_ADAPTERS.join(', ')}` },
   ),
   model: z.string().optional(),
   strengths: z.array(z.string()).min(1, 'At least one strength is required'),
@@ -45,13 +45,13 @@ const DelegationSchema = z.object({
     supervised: TrustRangeSchema.default({ trustRange: [0, 0.6] }),
     guided: TrustRangeSchema.default({ trustRange: [0.6, 0.8], minTasks: 5 }),
     autonomous: TrustRangeSchema.default({ trustRange: [0.8, 1.0], minTasks: 10 }),
-  }).default({}),
-}).default({});
+  }).prefault({}),
+}).prefault({});
 
 const NotificationSchema = z.object({
   provider: z.string().refine(
     (v) => KNOWN_PROVIDERS.includes(v),
-    (v) => ({ message: `Unknown notification provider "${v}". Available: ${KNOWN_PROVIDERS.join(', ')}` }),
+    { error: (issue) => `Unknown notification provider "${issue.input}". Available: ${KNOWN_PROVIDERS.join(', ')}` },
   ).default('none'),
   target: z.string().default(''),
   events: z.array(z.string()).default([]),
@@ -66,13 +66,13 @@ const ProjectContextSchema = z.object({
 
 const ToryoConfigSchema = z.object({
   name: z.string().optional(),
-  agents: z.record(AgentProfileSchema).refine(
+  agents: z.record(z.string(), AgentProfileSchema).refine(
     (agents) => Object.keys(agents).length > 0,
     'At least one agent must be defined',
   ),
   tasks: z.union([z.string(), z.array(z.any())]),
   rotation: z.array(z.string()).optional(),
-  ratchet: RatchetSchema.default({}),
+  ratchet: RatchetSchema.prefault({}),
   delegation: DelegationSchema,
   outputDir: z.string().default('.toryo'),
   notifications: NotificationSchema,
