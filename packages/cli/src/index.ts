@@ -648,21 +648,22 @@ async function exportCommand(args: string[]) {
 }
 
 async function checkCommand(args: string[]) {
-  const config = await loadConfig(args);
+  const rawConfig = await loadConfig(args);
   const { validateConfig } = await import('toryo-core');
   const { createAdapter } = await import('toryo-adapters');
 
   console.log('\n棟梁 Toryo — Preflight Check\n');
 
   // Validate config
-  const validation = validateConfig(config);
-  if (!validation.success) {
+  const validation = validateConfig(rawConfig);
+  if (!validation.success || !validation.config) {
     console.log('  ✗ Config: INVALID');
     for (const err of validation.errors ?? []) {
       console.log(`    - ${err}`);
     }
     process.exit(1);
   }
+  const config = validation.config;
   console.log('  ✓ Config: valid');
 
   // Check each agent's adapter availability
