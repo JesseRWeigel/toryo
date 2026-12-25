@@ -1,0 +1,129 @@
+import { existsSync, mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, delimiter } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+
+const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+
+function run(args: string[], withConfig = true) {
+  const dir = mkdtempSync(join(tmpdir(), 'toryo-run-options-'));
+  try {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    const marker = join(dir, 'agent-called');
+    const probeMarker = join(dir, 'adapter-probed');
+    // No real agent should ever be launched by these cases.
+    writeFileSync(join(bin, 'codex'), '#!/bin/sh\nprintf called > "$TEST_AGENT_MARKER"\nexit 99\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'which'), '#!/bin/sh\nprintf probed > "$TEST_PROBE_MARKER"\nexit 0\n', { mode: 0o755 });
+    if (withConfig) {
+      const config = {
+        agents: { coder: { adapter: 'codex', strengths: ['code'], timeout: 30 } },
+        tasks: [
+          { id: 'alpha', name: 'Alpha', phases: [{ phase: 'execute', agent: 'coder' }] },
+          { id: 'beta', name: 'Beta', phases: [{ phase: 'execute', agent: 'coder' }] },
+        ],
+        ratchet: { threshold: 6, maxRetries: 0, gitStrategy: 'none' },
+        outputDir: '.toryo',
+      };
+      writeFileSync(join(dir, 'toryo.config.json'), JSON.stringify(config));
+      writeFileSync(join(dir, 'other config.json'), JSON.stringify(config));
+    }
+    const result = spawnSync(process.execPath, [cli, 'run', ...args], {
+      cwd: dir,
+      env: { ...process.env, PATH: bin + delimiter + process.env.PATH, TEST_AGENT_MARKER: marker, TEST_PROBE_MARKER: probeMarker },
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(join(dir, '.toryo'))).toBe(false);
+    return { status: result.status, output: result.stdout + result.stderr, probed: existsSync(probeMarker) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe.skipIf(process.platform === 'win32')('CLI run option validation', () => {
+  it.each([
+    ['missing value', ['--cycles']],
+    ['flag instead of value', ['--cycles', '--task', 'alpha']],
+    ['zero', ['--cycles', '0']],
+    ['negative', ['--cycles', '-1']],
+    ['non-number', ['--cycles', 'abc']],
+    ['fraction', ['-n', '2.5']],
+    ['suffix', ['-n', '2oops']],
+    ['scientific notation', ['-n', '1e3']],
+    ['unsafe integer', ['-n', '9007199254740992']],
+  ] as [string, string[]][])('rejects %s cycles', (_label, args) => {
+    const result = run(['--dry-run', ...args]);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain('--cycles');
+    expect(result.output).not.toContain('[dry-run] Would execute');
+    expect(result.probed).toBe(false);
+  });
+
+  it.each([
+    ['missing task value', ['--task'], '--task'],
+    ['blank task', ['-t', ''], '--task'],
+    ['whitespace task', ['--task', '  '], '--task'],
+    ['missing config value', ['--config'], '--config'],
+    ['blank config', ['-c', ''], '--config'],
+    ['unknown flag', ['--dry-rnu'], '--dry-rnu'],
+    ['unexpected positional', ['alpha'], 'alpha'],
+    ['duplicate cycle aliases', ['-n', '1', '--cycles', '2'], '--cycles'],
+    ['duplicate task aliases', ['--task', 'alpha', '-t', 'beta'], '--task'],
+  ] as [string, string[], string][])('rejects %s', (_label, args, option) => {
+    const result = run(['--dry-run', ...args]);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain(option);
+    expect(result.output).not.toContain('[dry-run] Would execute');
+    expect(result.probed).toBe(false);
+  });
+
+  it('rejects a typo without a config before loading it', () => {
+    const result = run(['--dry-rnu'], false);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain('--dry-rnu');
+    expect(result.output).not.toContain('Config file not found');
+    expect(result.probed).toBe(false);
+  });
+
+  it('shows help without requiring a config', () => {
+    const result = run(['--help'], false);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('Usage:');
+    expect(result.probed).toBe(false);
+  });
+
+  it('preserves omitted limit and all tasks in dry run', () => {
+    const result = run(['--dry-run']);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('Max cycles: ∞');
+    expect(result.output).toContain('Tasks: alpha, beta');
+    expect(result.probed).toBe(true);
+  });
+
+  it('preserves short aliases, path with spaces, substring task selection and cycle cap', () => {
+    const result = run(['-c', 'other config.json', '-n', '3', '-t', 'alp', '--dry-run']);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('Max cycles: 3');
+    expect(result.output).toContain('Tasks: alpha');
+    expect(result.output).not.toContain('beta');
+  });
+
+  it('keeps valid long options and a strict positive cycle cap', () => {
+    const result = run(['--config', 'other config.json', '--cycles', '1', '--task', 'beta', '--dry-run', '--verbose']);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('Max cycles: 1');
+    expect(result.output).toContain('Tasks: beta');
+    expect(result.output).not.toContain('alpha');
+  });
+
+  it('still fails an unmatched task rather than running all tasks', () => {
+    const result = run(['--task', 'not-found', '--dry-run']);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain('No task matching');
+  });
+});
