@@ -2,6 +2,7 @@
 
 import { resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
 import { createOrchestrator, loadSpecs } from 'toryo-core';
 import { createAdapter } from 'toryo-adapters';
 import type { ToryoConfig, AgentAdapter, ToryoEvent } from 'toryo-core';
@@ -22,7 +23,7 @@ Usage:
 
 Options:
   --config, -c    Path to toryo.config.json (default: ./toryo.config.json)
-  --cycles, -n    Max cycles to run (default: unlimited)
+  --cycles, -n    Positive integer cycle cap (default: unlimited)
   --task, -t      Run only the task matching this ID (substring match)
   --dry-run       Show what would run without executing
   --verbose       Show all events including extraction saves
@@ -78,9 +79,13 @@ async function main() {
 async function loadConfig(args: string[]): Promise<ToryoConfig> {
   const configIndex = args.indexOf('--config') !== -1 ? args.indexOf('--config') : args.indexOf('-c');
   const configPath = configIndex !== -1
-    ? resolve(args[configIndex + 1])
-    : resolve('toryo.config.json');
+    ? args[configIndex + 1]
+    : 'toryo.config.json';
+  return readConfig(configPath);
+}
 
+async function readConfig(path: string): Promise<ToryoConfig> {
+  const configPath = resolve(path);
   let raw: string;
   try {
     raw = await readFile(configPath, 'utf-8');
@@ -105,16 +110,43 @@ async function loadConfig(args: string[]): Promise<ToryoConfig> {
   }
 }
 
-function parseMaxCycles(args: string[]): number | undefined {
-  const cyclesIndex = args.indexOf('--cycles') !== -1 ? args.indexOf('--cycles') : args.indexOf('-n');
-  if (cyclesIndex !== -1) return parseInt(args[cyclesIndex + 1], 10);
-  return undefined;
-}
-
-function parseTaskFilter(args: string[]): string | undefined {
-  const taskIndex = args.indexOf('--task') !== -1 ? args.indexOf('--task') : args.indexOf('-t');
-  if (taskIndex !== -1) return args[taskIndex + 1];
-  return undefined;
+// Reject malformed run options before reading config, probing adapters or starting
+// any work. Missing/invalid values must never broaden a requested run.
+function parseRunOptions(args: string[]) {
+  const { values, tokens } = parseArgs({
+    args,
+    strict: true,
+    allowPositionals: false,
+    tokens: true,
+    options: {
+      config: { type: 'string', short: 'c' },
+      cycles: { type: 'string', short: 'n' },
+      task: { type: 'string', short: 't' },
+      'dry-run': { type: 'boolean' },
+      quiet: { type: 'boolean' },
+      verbose: { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  });
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    if (token.kind !== 'option') continue;
+    if (seen.has(token.name)) throw new Error(`Duplicate option --${token.name}`);
+    seen.add(token.name);
+  }
+  for (const name of ['config', 'task'] as const) {
+    if (values[name] !== undefined && values[name].trim() === '') {
+      throw new Error(`--${name} requires a non-empty value`);
+    }
+  }
+  let maxCycles: number | undefined;
+  if (values.cycles !== undefined) {
+    maxCycles = Number(values.cycles);
+    if (!/^\d+$/.test(values.cycles) || !Number.isSafeInteger(maxCycles) || maxCycles <= 0) {
+      throw new Error('--cycles requires a positive integer');
+    }
+  }
+  return { ...values, maxCycles };
 }
 
 // ANSI color helpers
@@ -168,8 +200,13 @@ function formatEvent(event: ToryoEvent): string {
 }
 
 async function runCommand(args: string[]) {
-  const config = await loadConfig(args);
-  const maxCycles = parseMaxCycles(args);
+  const options = parseRunOptions(args);
+  if (options.help) {
+    console.log(USAGE);
+    return;
+  }
+  const config = await readConfig(options.config ?? 'toryo.config.json');
+  const { maxCycles } = options;
   const cwd = process.cwd();
 
   // Create adapters
@@ -193,7 +230,7 @@ async function runCommand(args: string[]) {
     ? await loadSpecs(resolve(config.tasks))
     : config.tasks;
 
-  const taskFilter = parseTaskFilter(args);
+  const taskFilter = options.task;
   if (taskFilter) {
     const filtered = tasks.filter(t => t.id === taskFilter || t.id.includes(taskFilter));
     if (filtered.length === 0) {
@@ -215,7 +252,7 @@ async function runCommand(args: string[]) {
   console.log(`  Max cycles: ${maxCycles ?? '∞'}\n`);
 
   // Dry run — show config and exit
-  if (args.includes('--dry-run')) {
+  if (options['dry-run']) {
     console.log('  [dry-run] Would execute the above configuration.');
     console.log(`  [dry-run] Tasks: ${tasks.map((t) => t.id).join(' → ')}`);
     for (const t of tasks) {
@@ -230,8 +267,7 @@ async function runCommand(args: string[]) {
     adapters,
     cwd,
     onEvent: (event) => {
-      const verbose = args.includes('--verbose');
-      const quiet = args.includes('--quiet');
+      const { verbose, quiet } = options;
 
       // In quiet mode, only show cycle-level events
       if (quiet) {

@@ -146,6 +146,9 @@ toryo status               # check metrics + agent trust
 toryo dashboard            # open web dashboard
 ```
 
+When supplied, `--cycles` must be a positive integer; omit it for unlimited cycles.
+Invalid or unknown `run` options stop execution before any adapter is contacted.
+
 ## Adapters
 
 Toryo ships with first-class adapters for 7 tools + a generic adapter for anything else:
