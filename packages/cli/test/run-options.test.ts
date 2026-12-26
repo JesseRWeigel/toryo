@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 
-function run(args: string[], withConfig = true) {
+function run(args: string[], withConfig = true, transformConfig = (config: Record<string, unknown>) => config) {
   const dir = mkdtempSync(join(tmpdir(), 'toryo-run-options-'));
   try {
     const bin = join(dir, 'bin');
@@ -27,8 +27,8 @@ function run(args: string[], withConfig = true) {
         ratchet: { threshold: 6, maxRetries: 0, gitStrategy: 'none' },
         outputDir: '.toryo',
       };
-      writeFileSync(join(dir, 'toryo.config.json'), JSON.stringify(config));
-      writeFileSync(join(dir, 'other config.json'), JSON.stringify(config));
+      writeFileSync(join(dir, 'toryo.config.json'), JSON.stringify(transformConfig(config)));
+      writeFileSync(join(dir, 'other config.json'), JSON.stringify(transformConfig(config)));
     }
     const result = spawnSync(process.execPath, [cli, 'run', ...args], {
       cwd: dir,
@@ -119,6 +119,27 @@ describe.skipIf(process.platform === 'win32')('CLI run option validation', () =>
     expect(result.output).toContain('Max cycles: 1');
     expect(result.output).toContain('Tasks: beta');
     expect(result.output).not.toContain('alpha');
+  });
+
+  it('runs a minimal check-valid config using canonical defaults', () => {
+    const result = run(['--dry-run'], true, ({ agents, tasks }) => ({ agents, tasks }));
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('Ratchet threshold: 6/10');
+    expect(result.output).toContain('Tasks: alpha, beta');
+  });
+
+  it('rejects invalid ratchet values before probing or starting adapters', () => {
+    const result = run(['--cycles', '1', '--dry-run'], true, config => ({ ...config, ratchet: { threshold: 11 } }));
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain('ratchet.threshold');
+    expect(result.probed).toBe(false);
+  });
+
+  it('rejects unknown adapter names before probing any configured adapter', () => {
+    const result = run(['--dry-run'], true, config => ({ ...config, agents: { ...(config.agents as object), bad: { adapter: 'typo', strengths: ['code'] } } }));
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain('agents.bad.adapter');
+    expect(result.probed).toBe(false);
   });
 
   it('still fails an unmatched task rather than running all tasks', () => {
