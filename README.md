@@ -84,6 +84,8 @@ Creates:
 - `toryo.config.json` — agent definitions, quality gates, delegation rules
 - `specs/` — task specifications (YAML frontmatter + markdown)
 
+`init` refuses to overwrite an existing config or example spec. Edit your existing files instead of reinitializing.
+
 ### 2. Configure Agents
 
 Edit `toryo.config.json`:
