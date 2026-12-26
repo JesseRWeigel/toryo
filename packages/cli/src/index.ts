@@ -357,10 +357,25 @@ async function statusCommand(args: string[]) {
 }
 
 async function initCommand() {
-  const { writeFile, mkdir } = await import('node:fs/promises');
+  const { writeFile, mkdir, lstat } = await import('node:fs/promises');
   const { createAdapter } = await import('toryo-adapters');
 
   console.log('\n棟梁 Toryo — Initializing...\n');
+
+  const configPath = 'toryo.config.json';
+  const specPath = 'specs/01-write-tests.md';
+  const conflicts: string[] = [];
+  for (const path of [configPath, specPath]) {
+    try {
+      await lstat(path);
+      conflicts.push(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  if (conflicts.length) {
+    throw new Error(`Cannot initialize: ${conflicts.join(', ')} already exists. Existing project files were not changed.`);
+  }
 
   // Detect available tools
   const tools = ['claude-code', 'aider', 'gemini-cli', 'codex', 'cursor', 'cline', 'ollama'] as const;
@@ -413,7 +428,7 @@ async function initCommand() {
   // Create specs directory with example
   await mkdir('specs', { recursive: true });
 
-  await writeFile('specs/01-write-tests.md', `---
+  await writeFile(specPath, `---
 name: Write Unit Tests
 difficulty: 0.5
 tags: [testing, code-quality]
@@ -436,9 +451,9 @@ Focus on:
 - [ ] All tests pass when run
 - [ ] Edge cases are covered (null, empty, boundary values)
 - [ ] Test names clearly describe what they verify
-`);
+`, { flag: 'wx' });
 
-  await writeFile('toryo.config.json', JSON.stringify({
+  await writeFile(configPath, JSON.stringify({
     name: 'my-project',
     agents,
     tasks: './specs/',
@@ -466,7 +481,7 @@ Focus on:
       target: '',
       events: ['breakthrough', 'failure'],
     },
-  }, null, 2) + '\n');
+  }, null, 2) + '\n', { flag: 'wx' });
 
   console.log('\n  Created: toryo.config.json');
   console.log('  Created: specs/01-write-tests.md');
