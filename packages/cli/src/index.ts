@@ -3,7 +3,7 @@
 import { resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { createOrchestrator, loadSpecs } from 'toryo-core';
+import { createOrchestrator, loadSpecs, validateConfig } from 'toryo-core';
 import { createAdapter } from 'toryo-adapters';
 import type { ToryoConfig, AgentAdapter, ToryoEvent } from 'toryo-core';
 
@@ -205,7 +205,14 @@ async function runCommand(args: string[]) {
     console.log(USAGE);
     return;
   }
-  const config = await readConfig(options.config ?? 'toryo.config.json');
+  const rawConfig = await readConfig(options.config ?? 'toryo.config.json');
+  // Apply the same validation and defaults as `toryo check` before any adapter
+  // availability probes or orchestration. Never run an invalid configuration.
+  const validation = validateConfig(rawConfig);
+  if (!validation.success || !validation.config) {
+    throw new Error(`Invalid config:\n${(validation.errors ?? []).map(error => `  - ${error}`).join('\n')}`);
+  }
+  const config = validation.config;
   const { maxCycles } = options;
   const cwd = process.cwd();
 
