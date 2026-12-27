@@ -3,7 +3,7 @@ import { join, extname, basename } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import type { TaskSpec, PhaseAssignment } from './types.js';
 
-const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
+const FRONTMATTER_RE = /^\uFEFF?---\r?\n((?:[^\n]*\n)*?)---(?:\r?\n|$)([\s\S]*)$/;
 
 interface SpecPhaseConfig {
   agent: string;

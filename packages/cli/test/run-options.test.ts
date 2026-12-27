@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 
-function run(args: string[], withConfig = true, transformConfig = (config: Record<string, unknown>) => config) {
+function run(args: string[], withConfig = true, transformConfig = (config: Record<string, unknown>) => config, spec?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'toryo-run-options-'));
   try {
     const bin = join(dir, 'bin');
@@ -17,6 +17,10 @@ function run(args: string[], withConfig = true, transformConfig = (config: Recor
     // No real agent should ever be launched by these cases.
     writeFileSync(join(bin, 'codex'), '#!/bin/sh\nprintf called > "$TEST_AGENT_MARKER"\nexit 99\n', { mode: 0o755 });
     writeFileSync(join(bin, 'which'), '#!/bin/sh\nprintf probed > "$TEST_PROBE_MARKER"\nexit 0\n', { mode: 0o755 });
+    if (spec !== undefined) {
+      mkdirSync(join(dir, 'specs'));
+      writeFileSync(join(dir, 'specs', 'win-task.md'), spec);
+    }
     if (withConfig) {
       const config = {
         agents: { coder: { adapter: 'codex', strengths: ['code'], timeout: 30 } },
@@ -140,6 +144,15 @@ describe.skipIf(process.platform === 'win32')('CLI run option validation', () =>
     expect(result.status, result.output).toBe(1);
     expect(result.output).toContain('agents.bad.adapter');
     expect(result.probed).toBe(false);
+  });
+
+  it('preserves explicit task phase assignments from Windows markdown in dry run', () => {
+    const result = run(['--dry-run'], true, config => ({ ...config, tasks: 'specs' }),
+      '\uFEFF---\r\nname: Windows\r\nphases:\r\n  execute: coder\r\n---\r\nBody');
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('win-task: execute(coder)');
+    expect(result.output).not.toContain('plan(auto)');
+    expect(result.probed).toBe(true);
   });
 
   it('still fails an unmatched task rather than running all tasks', () => {
