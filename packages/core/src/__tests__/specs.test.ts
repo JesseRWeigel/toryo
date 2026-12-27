@@ -72,6 +72,29 @@ Description here.`;
     ]);
   });
 
+  it.each(['\r\n', '\n'])('parses Windows and BOM frontmatter (line ending %j)', (eol) => {
+    const content = '\uFEFF' + [
+      '---', 'name: Windows Task', 'phases:', '  execute: coder',
+      'acceptance_criteria:', '  - Verify output', '---', 'Do the thing.', 'Second line.',
+    ].join(eol);
+    const spec = parseSpec(content, 'task');
+    expect(spec?.name).toBe('Windows Task');
+    expect(spec?.phases).toEqual([{ phase: 'execute', agent: 'coder' }]);
+    expect(spec?.acceptanceCriteria).toEqual(['Verify output']);
+    expect(spec?.description).toBe(['Do the thing.', 'Second line.'].join(eol));
+  });
+
+  it('honors CRLF frontmatter without a BOM', () => {
+    const spec = parseSpec('---\r\nname: Task\r\n---\r\nBody', 'task');
+    expect(spec?.name).toBe('Task');
+    expect(spec?.description).toBe('Body');
+  });
+
+  it('allows immediately empty frontmatter and closing delimiter at EOF', () => {
+    expect(parseSpec('---\r\n---\r\nBody', 'task')?.description).toBe('Body');
+    expect(parseSpec('---\nname: Task\n---', 'task')?.description).toBe('');
+  });
+
   it('parses acceptance criteria from frontmatter', () => {
     const content = `---
 name: Task
@@ -156,9 +179,6 @@ Body`;
   });
 
   it('handles empty frontmatter', () => {
-    // Empty frontmatter (--- followed immediately by ---) doesn't match
-    // the regex since there's no content between delimiters, so it falls
-    // through to the no-frontmatter path
     const content = `---
 
 ---
