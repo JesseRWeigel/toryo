@@ -35,8 +35,6 @@ export class OllamaAdapter implements AgentAdapter {
         signal: controller.signal,
       });
 
-      clearTimeout(timer);
-
       if (!response.ok) {
         return {
           output: '',
@@ -54,7 +52,6 @@ export class OllamaAdapter implements AgentAdapter {
         infraFailure: false,
       };
     } catch (error) {
-      clearTimeout(timer);
       const err = error as Error;
       return {
         output: '',
@@ -62,6 +59,8 @@ export class OllamaAdapter implements AgentAdapter {
         infraFailure: true,
         error: err.name === 'AbortError' ? 'Timeout exceeded' : err.message,
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
