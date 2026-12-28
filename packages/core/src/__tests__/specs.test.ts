@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { parseSpec, loadSpecs } from '../specs.js';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, mkdir, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -258,6 +258,21 @@ describe('loadSpecs', () => {
     await writeFile(join(tempDir, 'config.json'), '{}');
     const specs = await loadSpecs(tempDir);
     expect(specs.length).toBe(1);
+  });
+
+  it('ignores markdown-named directories while loading regular specs', async () => {
+    await mkdir(join(tempDir, 'notes.md'));
+    await writeFile(join(tempDir, 'task.md'), 'Do the task');
+    const specs = await loadSpecs(tempDir);
+    expect(specs.map(spec => spec.id)).toEqual(['task']);
+  });
+
+  it.skipIf(process.platform === 'win32')('does not follow linked markdown entries or fail on dangling links', async () => {
+    await writeFile(join(tempDir, 'task.md'), 'Do the task');
+    await symlink('task.md', join(tempDir, 'linked.md'), 'file');
+    await symlink('missing.md', join(tempDir, 'dangling.md'), 'file');
+    const specs = await loadSpecs(tempDir);
+    expect(specs.map(spec => spec.id)).toEqual(['task']);
   });
 
   it('returns empty array for empty directory', async () => {

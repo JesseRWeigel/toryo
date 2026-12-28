@@ -23,9 +23,10 @@ interface SpecFrontmatter {
 }
 
 export async function loadSpecs(specsPath: string): Promise<TaskSpec[]> {
-  const entries = await readdir(specsPath);
+  const entries = await readdir(specsPath, { withFileTypes: true });
   const mdFiles = entries
-    .filter((f) => extname(f) === '.md')
+    .filter((entry) => entry.isFile() && extname(entry.name) === '.md')
+    .map((entry) => entry.name)
     .sort();
 
   const specs: TaskSpec[] = [];

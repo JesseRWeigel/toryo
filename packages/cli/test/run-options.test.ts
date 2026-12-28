@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync, rmSync, mkdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 
-function run(args: string[], withConfig = true, transformConfig = (config: Record<string, unknown>) => config, spec?: string) {
+function run(args: string[], withConfig = true, transformConfig = (config: Record<string, unknown>) => config, spec?: string, extraSpecEntries = false) {
   const dir = mkdtempSync(join(tmpdir(), 'toryo-run-options-'));
   try {
     const bin = join(dir, 'bin');
@@ -20,6 +20,11 @@ function run(args: string[], withConfig = true, transformConfig = (config: Recor
     if (spec !== undefined) {
       mkdirSync(join(dir, 'specs'));
       writeFileSync(join(dir, 'specs', 'win-task.md'), spec);
+      if (extraSpecEntries) {
+        mkdirSync(join(dir, 'specs', 'notes.md'));
+        symlinkSync('win-task.md', join(dir, 'specs', 'linked.md'));
+        symlinkSync('missing.md', join(dir, 'specs', 'dangling.md'));
+      }
     }
     if (withConfig) {
       const config = {
@@ -153,6 +158,15 @@ describe.skipIf(process.platform === 'win32')('CLI run option validation', () =>
     expect(result.output).toContain('win-task: execute(coder)');
     expect(result.output).not.toContain('plan(auto)');
     expect(result.probed).toBe(true);
+  });
+
+  it('plans only regular markdown specs in a mixed directory', () => {
+    const result = run(['--dry-run'], true, config => ({ ...config, tasks: 'specs' }), 'Ordinary task', true);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('Tasks: win-task');
+    expect(result.output).not.toContain('linked');
+    expect(result.output).not.toContain('dangling');
+    expect(result.output).not.toContain('notes');
   });
 
   it('still fails an unmatched task rather than running all tasks', () => {
