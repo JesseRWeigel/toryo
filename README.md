@@ -115,7 +115,7 @@ Edit `toryo.config.json`:
 
 ### 3. Write Task Specs
 
-Create markdown files in `specs/`:
+Create regular markdown files in `specs/` (non-regular entries such as directories and symbolic links are ignored):
 
 ```markdown
 ---
