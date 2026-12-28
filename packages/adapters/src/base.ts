@@ -87,11 +87,16 @@ export abstract class CliAdapter implements AgentAdapter {
       let stdout = '';
       let stderr = '';
       let killed = false;
+      let stdinError: Error | undefined;
 
       const timer = setTimeout(() => {
         killed = true;
         child.kill('SIGTERM');
       }, options.timeout * 1000);
+
+      // A process can exit before reading the prompt. Handle pipe errors rather
+      // than letting an unhandled EPIPE crash the orchestrator.
+      child.stdin.on('error', (error) => { stdinError = error; });
 
       child.stdout.on('data', (data: Buffer) => { stdout += data.toString(); });
       child.stderr.on('data', (data: Buffer) => { stderr += data.toString(); });
@@ -111,6 +116,13 @@ export abstract class CliAdapter implements AgentAdapter {
             durationMs: Date.now() - start,
             infraFailure: true,
             error: stderr || `Process exited with code ${code}`,
+          });
+        } else if (stdinError || !child.stdin.writableFinished) {
+          resolve({
+            output: stdout,
+            durationMs: Date.now() - start,
+            infraFailure: true,
+            error: stdinError ? `Unable to deliver prompt via stdin: ${stdinError.message}` : 'Prompt stdin closed before delivery completed',
           });
         } else {
           resolve({
