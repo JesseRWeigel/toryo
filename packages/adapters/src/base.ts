@@ -88,11 +88,24 @@ export abstract class CliAdapter implements AgentAdapter {
       let stderr = '';
       let killed = false;
       let stdinError: Error | undefined;
+      let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
 
       const timer = setTimeout(() => {
         killed = true;
         child.kill('SIGTERM');
+        // Give the CLI a brief chance to finish cleanup, but do not wait
+        // indefinitely when it ignores the graceful termination signal.
+        forceKillTimer = setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) {
+            child.kill('SIGKILL');
+          }
+        }, 1000);
       }, options.timeout * 1000);
+
+      const clearTimers = () => {
+        clearTimeout(timer);
+        clearTimeout(forceKillTimer);
+      };
 
       // A process can exit before reading the prompt. Handle pipe errors rather
       // than letting an unhandled EPIPE crash the orchestrator.
@@ -102,7 +115,7 @@ export abstract class CliAdapter implements AgentAdapter {
       child.stderr.on('data', (data: Buffer) => { stderr += data.toString(); });
 
       child.on('close', (code) => {
-        clearTimeout(timer);
+        clearTimers();
         if (killed) {
           resolve({
             output: stdout,
@@ -134,7 +147,7 @@ export abstract class CliAdapter implements AgentAdapter {
       });
 
       child.on('error', (err) => {
-        clearTimeout(timer);
+        clearTimers();
         resolve({
           output: '',
           durationMs: Date.now() - start,
