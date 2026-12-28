@@ -4,7 +4,7 @@ Task specs tell Toryo what to do in each cycle. They are markdown files with YAM
 
 ## File Location
 
-By default, specs live in `./specs/` relative to your project root. Each `.md` file in that directory is parsed as a task spec. Files are sorted alphabetically, and cycles rotate through them in order.
+By default, specs live in `./specs/` relative to your project root. Each `.md` file in that directory is parsed as a task spec. Files are sorted alphabetically, and cycles rotate through them in order. Specs with invalid YAML or malformed documented frontmatter values are skipped instead of supplying invalid agent assignments.
 
 ```
 specs/
