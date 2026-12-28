@@ -178,6 +178,44 @@ Body`;
     expect(spec).toBeNull();
   });
 
+  it.each([
+    'true',
+    'null',
+    '- name: Task',
+    'name: 12',
+    'difficulty: 1.5',
+    'tags: frontend',
+    'phases: execute',
+    'phases: null',
+    'phases:\n  execute: null',
+    'phases:\n  execute: true',
+    'phases:\n  execute: {}',
+    'phases:\n  execute: { agent: "" }',
+    'phases:\n  execute: { agent: coder, parallel: { agents: [coder], merge: typo } }',
+    'phases:\n  execute: { agent: coder, parallel: { agents: other, merge: best } }',
+    'acceptance_criteria: Tests pass',
+    'reasoning_effort: typo',
+  ])('returns null for malformed frontmatter: %s', (yaml) => {
+    expect(parseSpec(`---\n${yaml}\n---\nBody`, 'bad-shape')).toBeNull();
+  });
+
+  it('preserves validated custom phases and object-form parallel assignments', () => {
+    const content = [
+      '---', 'reasoning_effort: high', 'phases:', '  custom:',
+      '    agent: coder', '    parallel:', '      agents: [coder, reviewer]',
+      '      merge: best', '---', 'Body',
+    ].join('\n');
+    const spec = parseSpec(content, 'task');
+    expect(spec?.phases).toEqual([{
+      phase: 'custom', agent: 'coder', parallel: { agents: ['coder', 'reviewer'], merge: 'best' },
+    }]);
+    expect(spec?.reasoningEffort).toBe('high');
+  });
+
+  it('handles comments-only frontmatter', () => {
+    expect(parseSpec('---\n# default values\n---\nBody', 'task')?.description).toBe('Body');
+  });
+
   it('handles empty frontmatter', () => {
     const content = `---
 
@@ -294,6 +332,14 @@ describe('loadSpecs', () => {
     const specs = await loadSpecs(tempDir);
     expect(specs.length).toBe(1);
     expect(specs[0].name).toBe('Good');
+  });
+
+  it('keeps valid specs when a neighboring spec has a bad phase shape', async () => {
+    await writeFile(join(tempDir, 'bad.md'), '---\nphases:\n  execute: null\n---\nBad');
+    await writeFile(join(tempDir, 'good.md'), '---\nphases:\n  execute: coder\n---\nGood');
+    const specs = await loadSpecs(tempDir);
+    expect(specs.map(s => s.id)).toEqual(['good']);
+    expect(specs[0].phases).toEqual([{ phase: 'execute', agent: 'coder' }]);
   });
 
   it('uses filename as id without .md extension', async () => {

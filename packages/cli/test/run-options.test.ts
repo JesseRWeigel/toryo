@@ -169,6 +169,14 @@ describe.skipIf(process.platform === 'win32')('CLI run option validation', () =>
     expect(result.output).not.toContain('notes');
   });
 
+  it('rejects a malformed selected phase rather than silently delegating', () => {
+    const result = run(['--dry-run', '--task', 'win-task'], true, config => ({ ...config, tasks: 'specs' }),
+      '---\nphases:\n  execute: true\n---\nBody');
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain('No task matching');
+    expect(result.output).not.toContain('[dry-run] Would execute');
+  });
+
   it('still fails an unmatched task rather than running all tasks', () => {
     const result = run(['--task', 'not-found', '--dry-run']);
     expect(result.status, result.output).toBe(1);

@@ -1,26 +1,33 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join, extname, basename } from 'node:path';
-import { parse as parseYaml } from 'yaml';
+import { parseDocument } from 'yaml';
+import { z } from 'zod';
 import type { TaskSpec, PhaseAssignment } from './types.js';
 
 const FRONTMATTER_RE = /^\uFEFF?---\r?\n((?:[^\n]*\n)*?)---(?:\r?\n|$)([\s\S]*)$/;
 
-interface SpecPhaseConfig {
-  agent: string;
-  parallel?: {
-    agents: string[];
-    merge: 'concatenate' | 'best';
-  };
-}
+// YAML syntax alone does not guarantee a valid TaskSpec. Validate before
+// transforming assignments so an invalid agent cannot silently become auto.
+const AgentIdSchema = z.string().refine((value) => value.trim().length > 0);
+const SpecPhaseSchema = z.union([
+  AgentIdSchema,
+  z.object({
+    agent: AgentIdSchema,
+    parallel: z.object({
+      agents: z.array(AgentIdSchema),
+      merge: z.enum(['concatenate', 'best']),
+    }).optional(),
+  }),
+]);
 
-interface SpecFrontmatter {
-  name?: string;
-  phases?: Record<string, string | SpecPhaseConfig>;
-  difficulty?: number;
-  tags?: string[];
-  acceptance_criteria?: string[];
-  reasoning_effort?: string;
-}
+const SpecFrontmatterSchema = z.object({
+  name: z.string().optional(),
+  phases: z.record(z.string().min(1), SpecPhaseSchema).optional(),
+  difficulty: z.number().min(0).max(1).optional(),
+  tags: z.array(z.string()).optional(),
+  acceptance_criteria: z.array(z.string()).optional(),
+  reasoning_effort: z.enum(['none', 'low', 'medium', 'high', 'max']).optional(),
+});
 
 export async function loadSpecs(specsPath: string): Promise<TaskSpec[]> {
   const entries = await readdir(specsPath, { withFileTypes: true });
@@ -55,12 +62,19 @@ export function parseSpec(content: string, defaultId: string): TaskSpec | null {
   }
 
   const [, yamlBlock, body] = match;
-  let frontmatter: SpecFrontmatter;
+  let raw: unknown;
   try {
-    frontmatter = parseYaml(yamlBlock) ?? {};
+    const document = parseDocument(yamlBlock);
+    if (document.errors.length > 0) return null;
+    // An empty YAML document (including comments) is different from a scalar
+    // such as an explicit null, which is not a frontmatter mapping.
+    raw = document.contents === null ? {} : document.toJS();
   } catch {
     return null;
   }
+  const validated = SpecFrontmatterSchema.safeParse(raw);
+  if (!validated.success) return null;
+  const frontmatter = validated.data;
 
   const acceptanceCriteria = frontmatter.acceptance_criteria ?? parseAcceptanceCriteria(body);
 
@@ -89,7 +103,7 @@ export function parseSpec(content: string, defaultId: string): TaskSpec | null {
     phases,
     difficulty: frontmatter.difficulty,
     tags: frontmatter.tags,
-    reasoningEffort: frontmatter.reasoning_effort as import('./types.js').ReasoningEffort | undefined,
+    reasoningEffort: frontmatter.reasoning_effort,
   };
 }
 
