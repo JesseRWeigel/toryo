@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createKnowledgeStore } from '../knowledge.js';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -59,6 +59,33 @@ describe('createKnowledgeStore', () => {
       const raw = await readFile(join(nestedDir, 'knowledge.json'), 'utf-8');
       expect(JSON.parse(raw).entries).toHaveLength(1);
     });
+  });
+
+  describe('persistence safety', () => {
+    it('preserves existing knowledge when concurrent updates share one store', async () => {
+      const store = createKnowledgeStore(tempDir);
+      await store.set('original', 'old', 'src');
+      await Promise.all(Array.from({ length: 20 }, (_, i) =>
+        store.set(`new-${i}`, 'value', 'src'),
+      ));
+      const entries = await store.getRecent(100);
+      expect(entries).toHaveLength(21);
+      expect(entries.map(e => e.key)).toContain('original');
+    });
+
+    it.each(['{"entries":', '{"entries":[null]}'])(
+      'refuses to overwrite invalid persisted data: %s', async (invalid) => {
+        const path = join(tempDir, 'knowledge.json');
+        await writeFile(path, invalid);
+        const store = createKnowledgeStore(tempDir);
+        await expect(store.set('new', 'value', 'src')).rejects.toThrow();
+        expect(await readFile(path, 'utf8')).toBe(invalid);
+        // Explicit clearing is still available after a user chooses to reset.
+        await store.clear();
+        await store.set('new', 'value', 'src');
+        expect((await store.get('new'))?.value).toBe('value');
+      },
+    );
   });
 
   describe('search', () => {
