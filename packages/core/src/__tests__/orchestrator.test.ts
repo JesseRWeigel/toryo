@@ -1,6 +1,6 @@
 import { structuredReview } from './review-fixture.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdir, rm, readFile } from 'node:fs/promises';
+import { mkdir, rm, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createOrchestrator } from '../orchestrator.js';
 import type { ToryoConfig, AgentAdapter, AdapterSendOptions, AdapterResponse, TaskSpec, ToryoEvent } from '../types.js';
@@ -94,6 +94,64 @@ describe('createOrchestrator', () => {
     expect(results[0].verdict).toBe('keep');
     expect(results[0].finalScore).toBe(8);
     expect(results[0].task).toBe('test-task');
+  });
+
+  it('rejects invalid run bounds and empty queues before dispatch or persistence', async () => {
+    let calls = 0;
+    const events: ToryoEvent[] = [];
+    const worker = createMockAdapter();
+    const scorer = createScoringAdapter(8);
+    const countAdapter = (adapter: AgentAdapter): AgentAdapter => ({
+      ...adapter,
+      async send(options) {
+        calls++;
+        return adapter.send(options);
+      },
+    });
+    const orchestrator = await createOrchestrator({
+      config: makeConfig(),
+      adapters: { mock: countAdapter(worker), 'mock-scorer': countAdapter(scorer) },
+      cwd: TEST_DIR,
+      onEvent: (event) => {
+        events.push(event);
+        // Bound the regression on older versions, where zero/NaN/Infinity
+        // were treated as unlimited. Real agents must never be dispatched.
+        if (event.type === 'cycle:complete') orchestrator.stop();
+      },
+    });
+    const signalListeners = ['SIGINT', 'SIGTERM'].map(signal => process.listenerCount(signal));
+    const initialMetrics = structuredClone(orchestrator.getMetrics());
+
+    for (const limit of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(orchestrator.run([TASK], 1, limit)).rejects.toThrow('maxCycles must be a positive safe integer');
+    }
+    for (const start of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(orchestrator.run([TASK], start, 1)).rejects.toThrow('startCycle must be a positive safe integer');
+      await expect(orchestrator.runCycle(start, TASK)).rejects.toThrow('cycleNum must be a positive safe integer');
+    }
+    await expect(orchestrator.run([], 1, 1)).rejects.toThrow('At least one task is required');
+    await expect(orchestrator.run([TASK], Number.MAX_SAFE_INTEGER, 2))
+      .rejects.toThrow('Cycle range exceeds Number.MAX_SAFE_INTEGER');
+
+    expect(calls).toBe(0);
+    expect(events).toEqual([]);
+    expect(orchestrator.getMetrics()).toEqual(initialMetrics);
+    expect(await readdir(OUTPUT_DIR)).toEqual([]);
+    expect(['SIGINT', 'SIGTERM'].map(signal => process.listenerCount(signal))).toEqual(signalListeners);
+    expect(await orchestrator.run([TASK], 1, 1)).toHaveLength(1);
+    expect(calls).toBeGreaterThan(0);
+  });
+
+  it('permits the last safe cycle when a run ends there', async () => {
+    const orchestrator = await createOrchestrator({
+      config: makeConfig(),
+      adapters: { mock: createMockAdapter(), 'mock-scorer': createScoringAdapter(8) },
+      cwd: TEST_DIR,
+    });
+
+    const results = await orchestrator.run([TASK], Number.MAX_SAFE_INTEGER, 1);
+    expect(results.map(cycle => cycle.cycleNumber)).toEqual([Number.MAX_SAFE_INTEGER]);
+    expect(orchestrator.getMetrics().cyclesCompleted).toBe(Number.MAX_SAFE_INTEGER);
   });
 
   it('stops only the requested orchestrator, without broadcasting SIGINT', async () => {

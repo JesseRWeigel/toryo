@@ -253,6 +253,7 @@ export async function createOrchestrator(options: OrchestratorOptions) {
   let cycleRunning = false;
   async function runCycle(cycleNum: number, task: TaskSpec): Promise<CycleResult> {
     if (cycleRunning) throw new Error('A cycle is already running in this orchestrator');
+    requirePositiveSafeInteger(cycleNum, 'cycleNum');
     cycleRunning = true;
     try {
       return await runCycleInternal(cycleNum, structuredClone(task));
@@ -497,6 +498,14 @@ export async function createOrchestrator(options: OrchestratorOptions) {
 
   async function run(tasks: TaskSpec[], startCycle = 1, maxCycles?: number): Promise<CycleResult[]> {
     if (requestRunStop) throw new Error('A run is already active in this orchestrator');
+    if (!Array.isArray(tasks) || tasks.length === 0) throw new Error('At least one task is required');
+    requirePositiveSafeInteger(startCycle, 'startCycle');
+    if (maxCycles !== undefined) {
+      requirePositiveSafeInteger(maxCycles, 'maxCycles');
+      if (maxCycles > Number.MAX_SAFE_INTEGER - startCycle + 1) {
+        throw new Error('Cycle range exceeds Number.MAX_SAFE_INTEGER');
+      }
+    }
     const results: CycleResult[] = [];
     let cycleNum = startCycle;
 
@@ -512,7 +521,7 @@ export async function createOrchestrator(options: OrchestratorOptions) {
         projectContext = await gatherProjectContext(config.context, cwd);
       }
       while (!shuttingDown) {
-        if (maxCycles && cycleNum - startCycle >= maxCycles) break;
+        if (maxCycles !== undefined && cycleNum - startCycle >= maxCycles) break;
 
         const taskIndex = (cycleNum - 1) % tasks.length;
         const task = tasks[taskIndex];
@@ -588,6 +597,12 @@ export async function createOrchestrator(options: OrchestratorOptions) {
     getMetrics: () => globalMetrics,
     getAgentStates: () => ({ ...agentStates }),
   };
+}
+
+function requirePositiveSafeInteger(value: number, name: string): void {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive safe integer`);
+  }
 }
 
 function buildReviewPrompt(task: TaskSpec, output: string, evidence: ReviewEvidence, threshold: number): string {
