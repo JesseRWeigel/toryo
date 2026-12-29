@@ -96,6 +96,68 @@ describe('createOrchestrator', () => {
     expect(results[0].task).toBe('test-task');
   });
 
+  it('stops only the requested orchestrator, without broadcasting SIGINT', async () => {
+    const adapters = { mock: createMockAdapter(), 'mock-scorer': createScoringAdapter(8) };
+    const independent = await createOrchestrator({
+      config: makeConfig({ outputDir: join(TEST_DIR, 'independent') }),
+      adapters,
+      cwd: TEST_DIR,
+    });
+    const stopped = await createOrchestrator({
+      config: makeConfig(),
+      adapters,
+      cwd: TEST_DIR,
+      onEvent: (event) => {
+        if (event.type === 'cycle:complete') stopped.stop();
+      },
+    });
+    let signalCount = 0;
+    const listener = () => { signalCount++; };
+    process.on('SIGINT', listener);
+    try {
+      const [first, second] = await Promise.all([
+        stopped.run([TASK], 1, 3),
+        independent.run([TASK], 1, 3),
+      ]);
+      expect(first).toHaveLength(1);
+      expect(second).toHaveLength(3);
+      expect(signalCount).toBe(0);
+    } finally {
+      process.off('SIGINT', listener);
+    }
+    // A later run must not inherit a previous stop request.
+    expect(await stopped.run([TASK], 2, 1)).toHaveLength(1);
+  });
+
+  it('rejects overlapping runs without disturbing the active run', async () => {
+    const orchestrator = await createOrchestrator({
+      config: makeConfig(),
+      adapters: { mock: createMockAdapter(), 'mock-scorer': createScoringAdapter(8) },
+      cwd: TEST_DIR,
+    });
+    const first = orchestrator.run([TASK], 1, 2);
+    await expect(orchestrator.run([TASK], 3, 1)).rejects.toThrow('A run is already active');
+    expect(await first).toHaveLength(2);
+    expect(await orchestrator.run([TASK], 3, 1)).toHaveLength(1);
+  });
+
+  it('does not broadcast signals when stopped outside a run', async () => {
+    const orchestrator = await createOrchestrator({
+      config: makeConfig(),
+      adapters: { mock: createMockAdapter(), 'mock-scorer': createScoringAdapter(8) },
+      cwd: TEST_DIR,
+    });
+    let signalCount = 0;
+    const listener = () => { signalCount++; };
+    process.on('SIGINT', listener);
+    try {
+      orchestrator.stop();
+      expect(signalCount).toBe(0);
+    } finally {
+      process.off('SIGINT', listener);
+    }
+  });
+
   it('discards when score below threshold', async () => {
     const config = makeConfig();
     const orchestrator = await createOrchestrator({
