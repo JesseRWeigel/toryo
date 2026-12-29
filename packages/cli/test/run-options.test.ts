@@ -30,8 +30,8 @@ function run(args: string[], withConfig = true, transformConfig = (config: Recor
       const config = {
         agents: { coder: { adapter: 'codex', strengths: ['code'], timeout: 30 } },
         tasks: [
-          { id: 'alpha', name: 'Alpha', phases: [{ phase: 'execute', agent: 'coder' }] },
-          { id: 'beta', name: 'Beta', phases: [{ phase: 'execute', agent: 'coder' }] },
+          { id: 'alpha', name: 'Alpha', description: 'Alpha task', phases: [{ phase: 'execute', agent: 'coder' }] },
+          { id: 'beta', name: 'Beta', description: 'Beta task', phases: [{ phase: 'execute', agent: 'coder' }] },
         ],
         ratchet: { threshold: 6, maxRetries: 0, gitStrategy: 'none' },
         outputDir: '.toryo',
@@ -155,9 +155,43 @@ describe.skipIf(process.platform === 'win32')('CLI run option validation', () =>
     const result = run(['--dry-run'], true, config => ({ ...config, tasks: 'specs' }),
       '\uFEFF---\r\nname: Windows\r\nphases:\r\n  execute: coder\r\n---\r\nBody');
     expect(result.status, result.output).toBe(0);
-    expect(result.output).toContain('win-task: execute(coder)');
-    expect(result.output).not.toContain('plan(auto)');
+    expect(result.output).toContain('win-task: plan(auto) → research(auto) → execute(coder) → review(auto)');
     expect(result.probed).toBe(true);
+  });
+
+  it('dry-runs inline task shorthand with the same phase defaults as Markdown', () => {
+    const inline = run(['--dry-run'], true, config => ({ ...config, tasks: [{ id: 'win-task', name: 'Win task', description: 'Ordinary task' }] }));
+    const markdown = run(['--dry-run'], true, config => ({ ...config, tasks: 'specs' }), 'Ordinary task');
+    expect(inline.status, inline.output).toBe(0);
+    expect(markdown.status, markdown.output).toBe(0);
+    for (const result of [inline, markdown]) {
+      expect(result.output).toContain('win-task: plan(auto) → research(auto) → execute(auto) → review(auto)');
+    }
+  });
+
+  it('shows configured custom execution order, auto assignment and parallel work', () => {
+    const result = run(['--dry-run'], true, config => ({
+      ...config, phases: ['discover', 'prototype', 'audit'],
+      agents: { ...(config.agents as object), reviewer: { adapter: 'codex', strengths: ['review'] } },
+      tasks: [{
+        id: 'custom', name: 'Custom', description: 'Custom task',
+        phases: [
+          { phase: 'audit', agent: 'coder' },
+          { phase: 'prototype', agent: 'coder', parallel: { agents: ['coder', 'reviewer'], merge: 'best' } },
+        ],
+      }],
+    }));
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('custom: discover(auto) → prototype(parallel: coder, reviewer; merge: best) → audit(coder)');
+  });
+
+  it('reports malformed inline field before probing adapters', () => {
+    const result = run(['--dry-run'], true, config => ({
+      ...config, tasks: [{ id: 'broken', name: 'Broken', description: 'Task', acceptanceCriteria: 'not an array' }],
+    }));
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain('tasks.0.acceptanceCriteria:');
+    expect(result.probed).toBe(false);
   });
 
   it('plans only regular markdown specs in a mixed directory', () => {

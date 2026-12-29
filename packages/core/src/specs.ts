@@ -3,6 +3,7 @@ import { join, extname, basename } from 'node:path';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
 import type { TaskSpec, PhaseAssignment } from './types.js';
+import { BUILT_IN_PHASES } from './types.js';
 
 const FRONTMATTER_RE = /^\uFEFF?---\r?\n((?:[^\n]*\n)*?)---(?:\r?\n|$)([\s\S]*)$/;
 
@@ -107,13 +108,8 @@ export function parseSpec(content: string, defaultId: string): TaskSpec | null {
   };
 }
 
-function defaultPhases(): PhaseAssignment[] {
-  return [
-    { phase: 'plan', agent: 'auto' },
-    { phase: 'research', agent: 'auto' },
-    { phase: 'execute', agent: 'auto' },
-    { phase: 'review', agent: 'auto' },
-  ];
+export function defaultPhases(): PhaseAssignment[] {
+  return BUILT_IN_PHASES.map(phase => ({ phase, agent: 'auto' }));
 }
 
 /** Parse acceptance criteria from markdown body (lines starting with - [ ] or - ) */

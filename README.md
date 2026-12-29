@@ -328,6 +328,13 @@ See [examples/toryo.config.json](examples/toryo.config.json) for a complete exam
 | `outputDir` | string | ".toryo" | Where to store results, metrics, artifacts |
 | `notifications.provider` | string | "none" | "ntfy", "slack", "discord", "webhook", "none" |
 
+Inline tasks may omit `phases` (automatic assignment for the built-in phases) and
+`acceptanceCriteria` (empty by default). Include `id`, `name`, and `description`.
+When supplying phase assignments explicitly, use `{ "phase": "execute", "agent": "coder" }`
+and optionally a `parallel` object with `agents` and `merge`. The top-level
+`phases` array controls execution order, including custom names; the final phase
+is the quality gate. `toryo run --dry-run` previews that order and assignment.
+
 ## License
 
 MIT
