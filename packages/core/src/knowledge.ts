@@ -6,8 +6,9 @@
  * @see https://github.com/JesseRWeigel/toryo/issues/1
  */
 
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { z } from 'zod';
 
 export interface KnowledgeEntry {
   key: string;
@@ -21,6 +22,16 @@ interface KnowledgeData {
   entries: KnowledgeEntry[];
 }
 
+const KnowledgeSchema = z.object({
+  entries: z.array(z.object({
+    key: z.string(),
+    value: z.string(),
+    source: z.string(),
+    timestamp: z.string(),
+    tags: z.array(z.string()),
+  })),
+});
+
 const KNOWLEDGE_FILE = 'knowledge.json';
 
 const DEFAULT_MAX_ENTRIES = 200;
@@ -28,18 +39,40 @@ const DEFAULT_MAX_ENTRIES = 200;
 export function createKnowledgeStore(outputDir: string, maxEntries = DEFAULT_MAX_ENTRIES) {
   const filePath = join(outputDir, KNOWLEDGE_FILE);
 
+  // Serialize mutations on this store instance; a failed write must not
+  // poison the queue. Independent processes still require a separate lock.
+  let mutationTail: Promise<void> = Promise.resolve();
+  function mutate(operation: () => Promise<void>): Promise<void> {
+    const result = mutationTail.then(operation);
+    mutationTail = result.catch(() => {});
+    return result;
+  }
+
   async function load(): Promise<KnowledgeData> {
+    let raw: string;
     try {
-      const raw = await readFile(filePath, 'utf-8');
-      return JSON.parse(raw) as KnowledgeData;
-    } catch {
-      return { entries: [] };
+      raw = await readFile(filePath, 'utf-8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { entries: [] };
+      throw error;
+    }
+    try {
+      return KnowledgeSchema.parse(JSON.parse(raw));
+    } catch (error) {
+      throw new Error(`Invalid knowledge store at ${filePath}; existing data was not modified`, { cause: error });
     }
   }
 
   async function save(data: KnowledgeData): Promise<void> {
     await mkdir(outputDir, { recursive: true });
-    await writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
+    const tempDir = await mkdtemp(join(outputDir, '.knowledge-'));
+    const tempPath = join(tempDir, KNOWLEDGE_FILE);
+    try {
+      await writeFile(tempPath, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
+      await rename(tempPath, filePath);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
   }
 
   async function get(key: string): Promise<KnowledgeEntry | null> {
@@ -53,29 +86,31 @@ export function createKnowledgeStore(outputDir: string, maxEntries = DEFAULT_MAX
     source: string,
     tags: string[] = [],
   ): Promise<void> {
-    const data = await load();
-    const entry: KnowledgeEntry = {
-      key,
-      value,
-      source,
-      timestamp: new Date().toISOString(),
-      tags,
-    };
+    return mutate(async () => {
+      const data = await load();
+      const entry: KnowledgeEntry = {
+        key,
+        value,
+        source,
+        timestamp: new Date().toISOString(),
+        tags,
+      };
 
-    // Upsert: replace existing entry with same key, or append
-    const idx = data.entries.findIndex((e) => e.key === key);
-    if (idx >= 0) {
-      data.entries[idx] = entry;
-    } else {
-      data.entries.push(entry);
-    }
+      // Upsert: replace existing entry with same key, or append
+      const idx = data.entries.findIndex((e) => e.key === key);
+      if (idx >= 0) {
+        data.entries[idx] = entry;
+      } else {
+        data.entries.push(entry);
+      }
 
-    // Evict oldest entries if over the limit
-    if (maxEntries > 0 && data.entries.length > maxEntries) {
-      data.entries = data.entries.slice(-maxEntries);
-    }
+      // Evict oldest entries if over the limit
+      if (maxEntries > 0 && data.entries.length > maxEntries) {
+        data.entries = data.entries.slice(-maxEntries);
+      }
 
-    await save(data);
+      await save(data);
+    });
   }
 
   async function search(query: string): Promise<KnowledgeEntry[]> {
@@ -119,7 +154,7 @@ export function createKnowledgeStore(outputDir: string, maxEntries = DEFAULT_MAX
   }
 
   async function clear(): Promise<void> {
-    await save({ entries: [] });
+    return mutate(() => save({ entries: [] }));
   }
 
   return { get, set, search, getByTag, getRecent, toContext, clear };
