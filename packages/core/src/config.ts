@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ToryoConfig } from './types.js';
+import { defaultPhases } from './specs.js';
 
 const KNOWN_ADAPTERS = ['claude-code', 'aider', 'gemini-cli', 'codex', 'cursor', 'cline', 'ollama', 'custom'];
 const KNOWN_PROVIDERS = ['ntfy', 'slack', 'discord', 'webhook', 'none'];
@@ -64,13 +65,58 @@ const ProjectContextSchema = z.object({
   maxContextChars: z.number().positive().optional(),
 }).optional();
 
+// Inline tasks are already structured, unlike Markdown frontmatter. Supply
+// defaults only for omitted fields; malformed supplied fields must fail before
+// any adapter availability probe or orchestration takes place.
+const NonBlankString = z.string().refine(value => value.trim().length > 0, 'Must not be blank');
+
+const InlinePhaseSchema = z.object({
+  phase: NonBlankString,
+  agent: NonBlankString,
+  prompt: z.string().optional(),
+  parallel: z.object({
+    agents: z.array(NonBlankString),
+    merge: z.enum(['concatenate', 'best']),
+  }).optional(),
+});
+
+const InlineTaskSchema = z.object({
+  id: NonBlankString,
+  name: z.string(),
+  description: z.string(),
+  acceptanceCriteria: z.array(z.string()).default(() => []),
+  phases: z.array(InlinePhaseSchema).default(defaultPhases),
+  difficulty: z.number().min(0).max(1).optional(),
+  tags: z.array(z.string()).optional(),
+  reasoningEffort: z.enum(['none', 'low', 'medium', 'high', 'max']).optional(),
+});
+
+const InlineTasksSchema = z.array(InlineTaskSchema);
+const TasksSchema = z.unknown().transform((value, ctx) => {
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value)) {
+    ctx.addIssue({ code: 'custom', message: 'Expected a specs directory path or inline task array' });
+    return z.NEVER;
+  }
+  const result = InlineTasksSchema.safeParse(value);
+  if (!result.success) {
+    // Preserve indices and nested field paths rather than emitting the coarse
+    // invalid_union error for a string-or-array schema.
+    for (const issue of result.error.issues) {
+      ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message });
+    }
+    return z.NEVER;
+  }
+  return result.data;
+});
+
 const ToryoConfigSchema = z.object({
   name: z.string().optional(),
   agents: z.record(z.string(), AgentProfileSchema).refine(
     (agents) => Object.keys(agents).length > 0,
     'At least one agent must be defined',
   ),
-  tasks: z.union([z.string(), z.array(z.any())]),
+  tasks: TasksSchema,
   rotation: z.array(z.string()).optional(),
   ratchet: RatchetSchema.prefault({}),
   delegation: DelegationSchema,

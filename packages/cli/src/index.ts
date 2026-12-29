@@ -3,7 +3,7 @@
 import { resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { createOrchestrator, loadSpecs, validateConfig } from 'toryo-core';
+import { BUILT_IN_PHASES, createOrchestrator, loadSpecs, validateConfig } from 'toryo-core';
 import { createAdapter } from 'toryo-adapters';
 import type { ToryoConfig, AgentAdapter, ToryoEvent } from 'toryo-core';
 
@@ -262,8 +262,18 @@ async function runCommand(args: string[]) {
   if (options['dry-run']) {
     console.log('  [dry-run] Would execute the above configuration.');
     console.log(`  [dry-run] Tasks: ${tasks.map((t) => t.id).join(' → ')}`);
+    const phases = config.phases ?? BUILT_IN_PHASES;
     for (const t of tasks) {
-      console.log(`    ${t.id}: ${t.phases.map((p) => `${p.phase}(${p.agent})`).join(' → ')}`);
+      const preview = phases.map((phase, index) => {
+        const assignment = t.phases.find(p => p.phase === phase);
+        // The final phase is always a single-agent quality gate. Work phases
+        // use parallel assignments when supplied, and otherwise default to auto.
+        if (index < phases.length - 1 && assignment?.parallel?.agents.length) {
+          return `${phase}(parallel: ${assignment.parallel.agents.join(', ')}; merge: ${assignment.parallel.merge})`;
+        }
+        return `${phase}(${assignment?.agent ?? 'auto'})`;
+      });
+      console.log(`    ${t.id}: ${preview.join(' → ')}`);
     }
     console.log('\n  Run without --dry-run to start orchestration.');
     return;

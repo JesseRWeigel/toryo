@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { validateConfig } from '../config.js';
+import { parseSpec } from '../specs.js';
 
 const VALID_CONFIG = {
   agents: {
@@ -112,6 +113,42 @@ describe('validateConfig', () => {
       tasks: [{ id: 'test', name: 'test', description: 'test' }],
     });
     expect(result.success).toBe(true);
+    const task = parseSpec('test', 'test');
+    expect(result.config!.tasks).toEqual([task]);
+  });
+
+  it('preserves supplied phase assignments, prompts, criteria and metadata', () => {
+    const tasks = [{
+      id: 'custom', name: 'Custom', description: 'Custom task',
+      phases: [{ phase: 'prototype', agent: 'coder', prompt: 'Plan it', parallel: {
+        agents: ['coder', 'reviewer'], merge: 'best',
+      } }],
+      acceptanceCriteria: ['Works'], difficulty: 0.75, tags: ['test'], reasoningEffort: 'high',
+    }];
+    const result = validateConfig({ ...VALID_CONFIG, agents: { ...VALID_CONFIG.agents, reviewer: VALID_CONFIG.agents.coder }, tasks });
+    expect(result.success, result.errors?.join('\n')).toBe(true);
+    expect(result.config!.tasks).toEqual(tasks);
+  });
+
+  it('does not replace explicitly empty arrays with defaults', () => {
+    const tasks = [{ id: 'test', name: 'Test', description: '', phases: [], acceptanceCriteria: [] }];
+    expect(validateConfig({ ...VALID_CONFIG, tasks }).config!.tasks).toEqual(tasks);
+  });
+
+  it.each([
+    ['description', 42, 'description'],
+    ['phases', null, 'phases'],
+    ['phases', [{ phase: 'execute', agent: '' }], 'phases.0.agent'],
+    ['phases', [{ phase: 'execute', agent: 'coder', parallel: { agents: ['coder'], merge: 'wrong' } }], 'phases.0.parallel.merge'],
+    ['acceptanceCriteria', 'must pass', 'acceptanceCriteria'],
+    ['acceptanceCriteria', [42], 'acceptanceCriteria.0'],
+    ['difficulty', 2, 'difficulty'],
+    ['reasoningEffort', 'wrong', 'reasoningEffort'],
+  ])('rejects malformed %s with a task index and field', (field, value, path) => {
+    const task = { id: 'test', name: 'Test', description: 'Task' };
+    const result = validateConfig({ ...VALID_CONFIG, tasks: [task, { ...task, [field]: value }] });
+    expect(result.success).toBe(false);
+    expect(result.errors?.some(error => error.startsWith(`tasks.1.${path}:`))).toBe(true);
   });
 
   it('rejects unknown notification provider', () => {
