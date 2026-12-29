@@ -162,6 +162,7 @@ export async function createOrchestrator(options: OrchestratorOptions) {
     prompt: string,
     cycleNum: number,
     reasoningEffort?: import('./types.js').ReasoningEffort,
+    extractionDir = config.outputDir,
   ): Promise<PhaseResult> {
     emit({ type: 'phase:start', cycle: cycleNum, phase, agent: agentId });
 
@@ -177,7 +178,7 @@ export async function createOrchestrator(options: OrchestratorOptions) {
     const extractions = processOutput(
       response.output,
       `${phase}-cycle${cycleNum}`,
-      config.outputDir,
+      extractionDir,
     );
 
     // Save extractions
@@ -196,6 +197,57 @@ export async function createOrchestrator(options: OrchestratorOptions) {
 
     emit({ type: 'phase:complete', cycle: cycleNum, phase, result });
     return result;
+  }
+
+  async function runParallelPhase(
+    phase: PhaseName,
+    parallel: NonNullable<TaskSpec['phases'][number]['parallel']>,
+    prompt: string,
+    cycleNum: number,
+    reasoningEffort?: import('./types.js').ReasoningEffort,
+  ): Promise<PhaseResult> {
+    const groupDir = join(config.outputDir, 'parallel', `cycle-${cycleNum}-${randomUUID()}`);
+    const workers = parallel.agents.map(
+      (id, index) => runPhase(phase, id, prompt, cycleNum, reasoningEffort, join(groupDir, `worker-${index + 1}`)),
+    );
+    let parallelResults: PhaseResult[];
+    try {
+      parallelResults = await Promise.all(workers);
+    } catch (error) {
+      // A failed worker does not cancel its siblings. Keep the cycle lock
+      // until every worker finishes so a later cycle cannot overlap with
+      // their writes or extraction events. Preserve the original error.
+      await Promise.allSettled(workers);
+      throw error;
+    }
+
+    let mergedResult: PhaseResult;
+    if (parallel.merge === 'best') {
+      // Pick the result with the highest score (heuristic: longest output wins as proxy)
+      // For a proper "best" strategy, score each output and pick the highest
+      const scored = parallelResults.map((r) => ({
+        result: r,
+        score: parseScore(r.output),
+      }));
+      // If no scores found (all 0), fall back to longest output
+      const hasScores = scored.some((s) => s.score > 0);
+      if (hasScores) {
+        scored.sort((a, b) => b.score - a.score);
+      } else {
+        scored.sort((a, b) => b.result.output.length - a.result.output.length);
+      }
+      mergedResult = scored[0].result;
+    } else {
+      // 'concatenate': combine all outputs
+      mergedResult = {
+        phase,
+        agentId: parallel.agents.join('+'),
+        output: parallelResults.map((r) => `## Output from ${r.agentId}\n${r.output}`).join('\n\n'),
+        durationMs: Math.max(...parallelResults.map((r) => r.durationMs)),
+        extractions: parallelResults.flatMap((r) => r.extractions),
+      };
+    }
+    return mergedResult;
   }
 
   let cycleRunning = false;
@@ -246,47 +298,7 @@ export async function createOrchestrator(options: OrchestratorOptions) {
 
       // --- Parallel execution: run multiple agents concurrently ---
       if (assignment?.parallel && assignment.parallel.agents.length > 0) {
-        const workers = assignment.parallel.agents.map(
-          (id) => runPhase(phase, id, prompt, cycleNum, task.reasoningEffort),
-        );
-        let parallelResults: PhaseResult[];
-        try {
-          parallelResults = await Promise.all(workers);
-        } catch (error) {
-          // A failed worker does not cancel its siblings. Keep the cycle lock
-          // until every worker finishes so a later cycle cannot overlap with
-          // their writes or extraction events. Preserve the original error.
-          await Promise.allSettled(workers);
-          throw error;
-        }
-
-        let mergedResult: PhaseResult;
-        if (assignment.parallel.merge === 'best') {
-          // Pick the result with the highest score (heuristic: longest output wins as proxy)
-          // For a proper "best" strategy, score each output and pick the highest
-          const scored = parallelResults.map((r) => ({
-            result: r,
-            score: parseScore(r.output),
-          }));
-          // If no scores found (all 0), fall back to longest output
-          const hasScores = scored.some((s) => s.score > 0);
-          if (hasScores) {
-            scored.sort((a, b) => b.score - a.score);
-          } else {
-            scored.sort((a, b) => b.result.output.length - a.result.output.length);
-          }
-          mergedResult = scored[0].result;
-        } else {
-          // 'concatenate': combine all outputs
-          mergedResult = {
-            phase,
-            agentId: assignment.parallel.agents.join('+'),
-            output: parallelResults.map((r) => `## Output from ${r.agentId}\n${r.output}`).join('\n\n'),
-            durationMs: Math.max(...parallelResults.map((r) => r.durationMs)),
-            extractions: parallelResults.flatMap((r) => r.extractions),
-          };
-        }
-
+        const mergedResult = await runParallelPhase(phase, assignment.parallel, prompt, cycleNum, task.reasoningEffort);
         phaseResults.push(mergedResult);
         previousOutput = mergedResult.output;
       } else {
@@ -389,7 +401,10 @@ export async function createOrchestrator(options: OrchestratorOptions) {
         const retryPrompt = ratchet.buildRetryPrompt(task.description, review.feedback, retryCount);
         if (usesGit) await ratchet.beginAttempt(config.outputDir);
         reviewBase = usesGit ? (await promisify(execFile)('git', ['rev-parse', 'HEAD'], {cwd})).stdout.trim() : null;
-        const retryResult = await runPhase(lastWorkPhase, executeAgent, retryPrompt, cycleNum, task.reasoningEffort);
+        const parallel = task.phases.find(p => p.phase === lastWorkPhase)?.parallel;
+        const retryResult = parallel?.merge === 'concatenate' && parallel.agents.length > 0
+          ? await runParallelPhase(lastWorkPhase, parallel, retryPrompt, cycleNum, task.reasoningEffort)
+          : await runPhase(lastWorkPhase, executeAgent, retryPrompt, cycleNum, task.reasoningEffort);
 
         phaseResults.push(retryResult);
 
@@ -422,14 +437,14 @@ export async function createOrchestrator(options: OrchestratorOptions) {
     // --- Update metrics ---
     const lastWorkPhase = workPhases[workPhases.length - 1];
     const executorId = phaseResults.find((p) => p.phase === lastWorkPhase)?.agentId ?? Object.keys(config.agents)[0];
-    agentStates[executorId] = delegation.updateState(agentStates[executorId], finalScore);
-
-    globalMetrics = metrics.updateAgentMetrics(
-      globalMetrics,
-      executorId,
-      finalScore,
-      verdict === 'keep',
-    );
+    const executorParallel = task.phases.find(p => p.phase === lastWorkPhase)?.parallel;
+    if (executorParallel?.merge === 'concatenate' && executorParallel.agents.length > 0) {
+      // The reviewer scored the combined output, not any individual participant.
+      globalMetrics = metrics.updateGroupMetrics(globalMetrics, verdict === 'keep');
+    } else {
+      agentStates[executorId] = delegation.updateState(agentStates[executorId], finalScore);
+      globalMetrics = metrics.updateAgentMetrics(globalMetrics, executorId, finalScore, verdict === 'keep');
+    }
     globalMetrics.cyclesCompleted = cycleNum;
     await metrics.saveMetrics(globalMetrics);
 

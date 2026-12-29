@@ -1,6 +1,6 @@
 import { structuredReview } from './review-fixture.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createOrchestrator } from '../orchestrator.js';
 import type { ToryoConfig, AgentAdapter, AdapterSendOptions, AdapterResponse, TaskSpec, ToryoEvent } from '../types.js';
@@ -204,6 +204,54 @@ describe('createOrchestrator', () => {
     expect(await first).toMatchObject({ message: expect.stringContaining('ECONNREFUSED') });
     expect(siblingCompleted).toBe(true);
     expect(await orchestrator.runCycle(2, TASK)).toMatchObject({ verdict: 'keep' });
+  });
+
+  it.each([false, true])('preserves concatenated worker evidence and group metrics (retry=%s)', async (retry) => {
+    const calls: string[] = [];
+    const worker: AgentAdapter = {
+      name: 'mock',
+      async send(options) {
+        calls.push(options.agentId);
+        const code = Array.from({length: 20}, (_, index) => `// ${options.agentId} line ${index}`).join('\n');
+        return {output: `\`\`\`typescript\n${code}\n\`\`\``, durationMs: 10, infraFailure: false};
+      },
+      async isAvailable() { return true; },
+    };
+    let reviews = 0;
+    const reviewer: AgentAdapter = {
+      name: 'mock-scorer',
+      async send(options) {
+        reviews++;
+        return {output: structuredReview(options.prompt, retry && reviews === 1 ? 3 : 8), durationMs: 10, infraFailure: false};
+      },
+      async isAvailable() { return true; },
+    };
+    const config = makeConfig({
+      phases: ['execute', 'review'],
+      agents: {
+        worker: {adapter: 'mock', strengths: ['code'], timeout: 30},
+        other: {adapter: 'mock', strengths: ['code'], timeout: 30},
+        reviewer: {adapter: 'mock-scorer', strengths: ['review'], timeout: 30},
+      },
+      ratchet: { threshold: 6, maxRetries: retry ? 1 : 0, gitStrategy: 'none' },
+    });
+    const orchestrator = await createOrchestrator({config, adapters: {mock: worker, 'mock-scorer': reviewer}, cwd: TEST_DIR});
+    const task: TaskSpec = {...TASK, phases: [
+      {phase: 'execute', agent: 'worker', parallel: {agents: ['worker', 'other'], merge: 'concatenate'}},
+      {phase: 'review', agent: 'reviewer'},
+    ]};
+    const [result] = await orchestrator.run([task], 1, 1);
+    expect(result.verdict).toBe('keep');
+    expect(result.retryCount).toBe(retry ? 1 : 0);
+    expect(calls).toEqual(retry ? ['worker', 'other', 'worker', 'other'] : ['worker', 'other']);
+    const extractions = result.phases.filter(p => p.phase === 'execute').flatMap(p => p.extractions);
+    expect(extractions).toHaveLength(retry ? 4 : 2);
+    expect(new Set(extractions.map(e => e.path)).size).toBe(extractions.length);
+    for (const item of extractions) expect(await readFile(item.path, 'utf8')).toBe(item.content);
+    expect(orchestrator.getMetrics()).toMatchObject({totalTasks: 1, cyclesCompleted: 1, successRate: 1, agents: {}});
+    expect(orchestrator.getAgentStates().worker.tasksCompleted).toBe(0);
+    expect(orchestrator.getAgentStates().other.tasksCompleted).toBe(0);
+    expect(await readFile(join(OUTPUT_DIR, 'results.tsv'), 'utf8')).toContain('worker+other\t8.0\tkeep');
   });
 
   it('does not broadcast signals when stopped outside a run', async () => {

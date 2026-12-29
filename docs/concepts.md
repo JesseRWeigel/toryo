@@ -236,6 +236,8 @@ A code block is detected as a skill if it:
 
 Skills are saved under `<outputDir>/skills/<skill-name>/SKILL.md`.
 
+For a parallel phase, each worker gets an isolated extraction directory under `<outputDir>/parallel/cycle-<number>-<unique-id>/worker-<index>/`, with the same `output/`, `skills/`, and `artifacts/` layout. This preserves outputs from each worker and from retries. A concatenated phase is retried as a group; its review score counts once in overall task metrics, without awarding an individual agent trust score for the shared result. Parallel workers still use the configured project working directory.
+
 ### Extraction Events
 
 Each saved extraction emits an `extraction:saved` event, visible in the CLI output and dashboard.
