@@ -124,15 +124,18 @@ export function createTaskContext(
 
   function cancel(reason?: string): void {
     if (settled) return;
+    // Settle and unsubscribe before publishing: a synchronous worker may
+    // respond to the cancellation during publish. Such a response cannot
+    // turn a locally cancelled task into a successful completion.
+    const err = new Error(reason ?? `task ${taskName} cancelled`);
+    closeIterator(err);
+    settle(() => rejectResult(err));
     bus.publish({
       type: 'task:cancel',
       taskId,
       taskName,
       reason,
     });
-    const err = new Error(reason ?? `task ${taskName} cancelled`);
-    closeIterator(err);
-    settle(() => rejectResult(err));
   }
 
   if (opts.timeoutMs !== undefined && opts.timeoutMs > 0) {
