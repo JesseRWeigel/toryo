@@ -193,6 +193,7 @@ The `outputDir` (default: `.toryo`) stores all persistent data:
   output/           # Extracted code blocks from agent output
   artifacts/        # Full agent outputs saved as markdown
   skills/           # Extracted SKILL.md files
+  parallel/         # Per-worker extractions from parallel phases
 ```
 
 ## CLI Flags Reference

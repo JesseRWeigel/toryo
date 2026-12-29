@@ -80,6 +80,14 @@ export function createMetrics(outputDir: string) {
     }
   }
 
+  // Count a reviewed group once overall without inventing individual scores.
+  function updateGroupMetrics(metrics: GlobalMetrics, passed: boolean): GlobalMetrics {
+    const totalTasks = metrics.totalTasks + 1;
+    const previousSuccessCount = metrics.successCount ?? Math.round(metrics.successRate * metrics.totalTasks);
+    const successCount = previousSuccessCount + (passed ? 1 : 0);
+    return { ...metrics, totalTasks, successCount, successRate: successCount / totalTasks };
+  }
+
   function updateAgentMetrics(
     metrics: GlobalMetrics,
     agentId: string,
@@ -104,15 +112,8 @@ export function createMetrics(outputDir: string) {
     const successCount = prevCount + (passed ? 1 : 0);
     const successRate = successCount / tasksCompleted;
 
-    const totalTasks = metrics.totalTasks + 1;
-    const globalPrevCount = metrics.successCount ?? Math.round(metrics.successRate * metrics.totalTasks);
-    const globalSuccessCount = globalPrevCount + (passed ? 1 : 0);
-
     return {
-      ...metrics,
-      totalTasks,
-      successRate: globalSuccessCount / totalTasks,
-      successCount: globalSuccessCount,
+      ...updateGroupMetrics(metrics, passed),
       agents: {
         ...metrics.agents,
         [agentId]: { agentId, tasksCompleted, avgScore, scores, successRate, successCount },
@@ -126,5 +127,6 @@ export function createMetrics(outputDir: string) {
     appendResult,
     loadResults,
     updateAgentMetrics,
+    updateGroupMetrics,
   };
 }
