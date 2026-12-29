@@ -37,6 +37,37 @@ describe('createTaskContext', () => {
     expect(result.result).toEqual({ answer: 42 });
   });
 
+  it('local cancellation wins over a synchronous worker response to cancel', async () => {
+    const bus = new InMemoryBus();
+    const taskId = 'cancel-race';
+    let cancelCount = 0;
+
+    // A worker subscribed before the context may report completion while
+    // the in-process bus is delivering the cancellation.
+    bus.subscribe(taskId, (msg) => {
+      if (msg.type !== 'task:cancel') return;
+      cancelCount++;
+      bus.publish({
+        type: 'task:response',
+        taskId,
+        taskName: msg.taskName,
+        ok: true,
+        result: 'late completion',
+      });
+    });
+
+    const ctx = createTaskContext(bus, 'plan', null, { taskId });
+    const iter = ctx[Symbol.asyncIterator]();
+    const next = iter.next();
+    ctx.cancel('user cancelled');
+    ctx.cancel('duplicate cancellation');
+
+    await expect(ctx.result).rejects.toThrow('user cancelled');
+    await expect(next).rejects.toThrow('user cancelled');
+    await expect(iter.next()).rejects.toThrow('user cancelled');
+    expect(cancelCount).toBe(1);
+  });
+
   it('rejects result and iterator when timeoutMs elapses without a response', async () => {
     const bus = new InMemoryBus();
     // Silent worker — never responds.
