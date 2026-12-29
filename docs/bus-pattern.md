@@ -70,6 +70,8 @@ for await (const { agentName, event } of group) {
 const results = await group.results; // Map<agentName, TaskResponse>
 ```
 
+Agent names must be unique within a group; duplicate names throw before any task is dispatched. An empty group completes without events and resolves to an empty Map.
+
 By default `taskGroup` is fail-fast: the first failing child rejects `results` and cancels its siblings. Pass `{ failFast: false }` to collect per-agent outcomes instead.
 
 ## Migration is opt-in

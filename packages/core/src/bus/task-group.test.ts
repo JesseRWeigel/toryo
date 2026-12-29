@@ -25,6 +25,28 @@ function respondByName(
 }
 
 describe('taskGroup', () => {
+  it('completes iteration and results for an empty group', async () => {
+    const group = taskGroup(new InMemoryBus(), []);
+    const iterator = group[Symbol.asyncIterator]();
+    expect(await group.results).toEqual(new Map());
+    const result = await Promise.race([
+      iterator.next(),
+      new Promise<'stalled'>((resolve) => setTimeout(() => resolve('stalled'), 30)),
+    ]);
+    expect(result).toEqual({ value: undefined, done: true });
+  });
+
+  it('rejects duplicate names before dispatching any tasks', () => {
+    const bus = new InMemoryBus();
+    const dispatched: BusMessage[] = [];
+    bus.publish = (msg) => { dispatched.push(msg); };
+    expect(() => taskGroup(bus, [
+      { name: 'reviewer', payload: 'first' },
+      { name: 'reviewer', payload: 'second' },
+    ])).toThrow(/duplicate.*reviewer/i);
+    expect(dispatched).toEqual([]);
+  });
+
   it('fans out in parallel and resolves a results Map with per-agent attribution', async () => {
     const bus = new InMemoryBus();
     respondByName(bus, 'planner', (taskId) => [
