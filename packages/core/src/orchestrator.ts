@@ -246,9 +246,19 @@ export async function createOrchestrator(options: OrchestratorOptions) {
 
       // --- Parallel execution: run multiple agents concurrently ---
       if (assignment?.parallel && assignment.parallel.agents.length > 0) {
-        const parallelResults = await Promise.all(
-          assignment.parallel.agents.map((id) => runPhase(phase, id, prompt, cycleNum, task.reasoningEffort)),
+        const workers = assignment.parallel.agents.map(
+          (id) => runPhase(phase, id, prompt, cycleNum, task.reasoningEffort),
         );
+        let parallelResults: PhaseResult[];
+        try {
+          parallelResults = await Promise.all(workers);
+        } catch (error) {
+          // A failed worker does not cancel its siblings. Keep the cycle lock
+          // until every worker finishes so a later cycle cannot overlap with
+          // their writes or extraction events. Preserve the original error.
+          await Promise.allSettled(workers);
+          throw error;
+        }
 
         let mergedResult: PhaseResult;
         if (assignment.parallel.merge === 'best') {

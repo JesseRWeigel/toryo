@@ -141,6 +141,71 @@ describe('createOrchestrator', () => {
     expect(await orchestrator.run([TASK], 3, 1)).toHaveLength(1);
   });
 
+  it('keeps the cycle locked until all parallel workers settle after one fails', async () => {
+    let releaseSibling!: () => void;
+    const siblingGate = new Promise<void>((resolve) => { releaseSibling = resolve; });
+    let markSiblingStarted!: () => void;
+    const siblingStarted = new Promise<void>((resolve) => { markSiblingStarted = resolve; });
+    let siblingCompleted = false;
+    const fail: AgentAdapter = {
+      name: 'fail',
+      async send() {
+        return { output: '', durationMs: 0, infraFailure: true, error: 'ECONNREFUSED' };
+      },
+      async isAvailable() { return true; },
+    };
+    const slow: AgentAdapter = {
+      name: 'slow',
+      async send() {
+        markSiblingStarted();
+        await siblingGate;
+        siblingCompleted = true;
+        return { output: 'Sibling finished', durationMs: 10, infraFailure: false };
+      },
+      async isAvailable() { return true; },
+    };
+    const orchestrator = await createOrchestrator({
+      config: makeConfig({
+        phases: ['execute', 'review'],
+        agents: {
+          failed: { adapter: 'fail', strengths: ['code'], timeout: 30 },
+          sibling: { adapter: 'slow', strengths: ['code'], timeout: 30 },
+          worker: { adapter: 'mock', strengths: ['code'], timeout: 30 },
+          reviewer: { adapter: 'mock-scorer', strengths: ['review'], timeout: 30 },
+        },
+      }),
+      adapters: { fail, slow, mock: createMockAdapter(), 'mock-scorer': createScoringAdapter(8) },
+      cwd: TEST_DIR,
+    });
+    const parallelTask: TaskSpec = {
+      ...TASK,
+      phases: [
+        { phase: 'execute', agent: 'failed',
+          parallel: { agents: ['failed', 'sibling'], merge: 'best' } },
+        { phase: 'review', agent: 'reviewer' },
+      ],
+    };
+    let settled = false;
+    const first = orchestrator.runCycle(1, parallelTask).then(
+      () => { settled = true; return undefined; },
+      (error: unknown) => { settled = true; return error; },
+    );
+    try {
+      await siblingStarted;
+      // Drain the immediate rejection, while the other adapter remains deliberately pending.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(settled).toBe(false);
+      expect(siblingCompleted).toBe(false);
+      await expect(orchestrator.runCycle(2, TASK)).rejects.toThrow('A cycle is already running');
+    } finally {
+      releaseSibling();
+      await first;
+    }
+    expect(await first).toMatchObject({ message: expect.stringContaining('ECONNREFUSED') });
+    expect(siblingCompleted).toBe(true);
+    expect(await orchestrator.runCycle(2, TASK)).toMatchObject({ verdict: 'keep' });
+  });
+
   it('does not broadcast signals when stopped outside a run', async () => {
     const orchestrator = await createOrchestrator({
       config: makeConfig(),
