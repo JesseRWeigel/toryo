@@ -12,6 +12,7 @@ import type { AgentBus } from './bus.js';
 import type { BusMessage, TaskResponse } from './messages.js';
 
 export interface TaskGroupEntry {
+  /** Unique agent name within this group (also the results Map key). */
   name: string;
   payload: unknown;
 }
@@ -41,6 +42,14 @@ export function taskGroup(
 ): TaskGroup {
   const failFast = opts.failFast !== false;
 
+  // A Map cannot represent two outcomes with the same name. Reject before
+  // dispatching any child, rather than silently overwriting a result.
+  const names = new Set<string>();
+  for (const { name } of tasks) {
+    if (names.has(name)) throw new Error(`Duplicate task group agent name: ${name}`);
+    names.add(name);
+  }
+
   const contexts: Array<{ name: string; ctx: TaskContext }> = tasks.map((t) => ({
     name: t.name,
     ctx: createTaskContext(bus, t.name, t.payload, { timeoutMs: opts.timeoutMs }),
@@ -53,7 +62,7 @@ export function taskGroup(
     reject: (e: unknown) => void;
   }> = [];
   let liveChildren = contexts.length;
-  let iteratorClosed = false;
+  let iteratorClosed = liveChildren === 0;
 
   function pushEvent(ev: TaskGroupEvent) {
     if (iteratorClosed) return;
