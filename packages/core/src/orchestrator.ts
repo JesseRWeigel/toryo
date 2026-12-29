@@ -468,21 +468,24 @@ export async function createOrchestrator(options: OrchestratorOptions) {
     return cycleResult;
   }
 
+  let requestRunStop: (() => void) | undefined;
+
   async function run(tasks: TaskSpec[], startCycle = 1, maxCycles?: number): Promise<CycleResult[]> {
+    if (requestRunStop) throw new Error('A run is already active in this orchestrator');
     const results: CycleResult[] = [];
     let cycleNum = startCycle;
 
     let shuttingDown = false;
     const shutdown = () => { shuttingDown = true; };
+    requestRunStop = shutdown;
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
 
-    // Gather project context once at the start
-    if (config.context) {
-      projectContext = await gatherProjectContext(config.context, cwd);
-    }
-
     try {
+      // Gather project context once at the start, within the listener lifetime.
+      if (config.context) {
+        projectContext = await gatherProjectContext(config.context, cwd);
+      }
       while (!shuttingDown) {
         if (maxCycles && cycleNum - startCycle >= maxCycles) break;
 
@@ -537,15 +540,20 @@ export async function createOrchestrator(options: OrchestratorOptions) {
     } finally {
       process.off('SIGINT', shutdown);
       process.off('SIGTERM', shutdown);
-      await metrics.saveMetrics(globalMetrics);
+      try {
+        await metrics.saveMetrics(globalMetrics);
+      } finally {
+        requestRunStop = undefined;
+      }
     }
 
     return results;
   }
 
   function stop() {
-    // Programmatic graceful shutdown — equivalent to receiving SIGINT/SIGTERM
-    process.emit('SIGINT');
+    // Programmatic shutdown affects only this instance. Actual process signals
+    // still request graceful shutdown of every running instance.
+    requestRunStop?.();
   }
 
   return {
