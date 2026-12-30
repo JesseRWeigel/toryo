@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { join } from 'node:path';
 import { findCodeBlocks, isSkillBlock, processOutput } from '../extraction.js';
 
 describe('findCodeBlocks', () => {
@@ -195,6 +196,32 @@ describe('processOutput', () => {
       const items = processOutput(md, `task-${lang}`, outputDir);
       const codeItems = items.filter((i) => i.type === 'code');
       expect(codeItems[0].path).toContain(`.${ext}`);
+    }
+  });
+
+  it('keeps a path-like fence language inside the output directory', () => {
+    const longCode = Array.from({ length: 25 }, (_, i) => `line ${i}`).join('\n');
+    const lang = '../../../../../../../../tmp/evil.sh';
+    const md = `\`\`\`${lang}\n${longCode}\n\`\`\``;
+    const items = processOutput(md, taskId, outputDir);
+    const codeItems = items.filter((i) => i.type === 'code');
+    expect(codeItems.length).toBe(1);
+    expect(codeItems[0].path).toBe(join(outputDir, 'output', 'test-task_0.tmp-evil-sh'));
+  });
+
+  it('sanitizes separators and spaces in unknown language extensions', () => {
+    const longCode = Array.from({ length: 25 }, (_, i) => `line ${i}`).join('\n');
+    for (const [lang, ext] of [
+      ['foo bar/baz', 'foo-bar-baz'],
+      ['..\\..\\evil', 'evil'],
+      ['Kotlin', 'kotlin'],
+      ['c++', 'cpp'],
+      ['!!!', 'txt'],
+    ] as const) {
+      const md = `\`\`\`${lang}\n${longCode}\n\`\`\``;
+      const items = processOutput(md, taskId, outputDir);
+      const codeItems = items.filter((i) => i.type === 'code');
+      expect(codeItems[0].path).toBe(join(outputDir, 'output', `test-task_0.${ext}`));
     }
   });
 

@@ -142,6 +142,17 @@ function languageToExt(language: string): string {
     toml: 'toml',
     css: 'css',
     html: 'html',
+    'c++': 'cpp',
+    'c#': 'cs',
   };
-  return map[language.toLowerCase()] ?? language;
+  const mapped = map[language.toLowerCase()];
+  if (mapped) return mapped;
+  // The fence info string comes from agent output, so never let an unknown
+  // language act as a path: keep only a single safe extension segment
+  // (e.g. '../../tmp/evil.sh' becomes 'tmp-evil-sh', not a traversal).
+  const sanitized = language
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return sanitized || 'txt';
 }

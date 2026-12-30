@@ -5,6 +5,7 @@ All notable changes to Toryo are documented here.
 ## [Unreleased]
 
 ### Fixed
+- **Extracted code blocks can no longer escape the output directory via a path-like fence language.** An unknown language was used verbatim as the file extension, so agent output such as a fence tagged `../../../../tmp/evil.sh` made `processOutput` return (and the orchestrator then write) a path outside `outputDir`. Unknown languages are now reduced to a single safe extension segment (`c++`/`c#` map to `cpp`/`cs`, anything unusable falls back to `txt`), with regression tests.
 - **`parseSpec` no-frontmatter path now parses acceptance criteria from the markdown body.** Previously, specs without a YAML frontmatter block always returned `acceptanceCriteria: []`, silently ignoring any `## Acceptance Criteria` / `## Criteria` / `### Done When` section in the body. The fix calls `parseAcceptanceCriteria(content)` in the no-frontmatter branch, matching the behaviour of the frontmatter path. A regression test covering all three bullet styles and checkbox stripping is added.
 
 ### Added
