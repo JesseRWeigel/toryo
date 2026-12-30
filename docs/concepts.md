@@ -311,4 +311,4 @@ In addition to `results.tsv`, Toryo maintains `<outputDir>/metrics.json` with ag
 }
 ```
 
-This file is updated after every cycle and used by the `toryo status` command and the dashboard.
+This file is updated after every cycle and used by the `toryo status` command and the dashboard. Toryo writes a complete metrics snapshot before replacing the previous one. The CLI and orchestrator treat only a missing file as a fresh metrics store. If existing metrics cannot be read or validated, they stop rather than resetting trust scores. Preserve the damaged file for inspection and restore a known-good backup before resuming.
