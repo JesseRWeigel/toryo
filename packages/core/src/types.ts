@@ -251,7 +251,7 @@ export interface ToryoConfig {
   phases?: PhaseName[];
   /** Project context configuration */
   context?: ProjectContext;
-  /** Delay in seconds between cycles (default: 0) */
+  /** Delay in seconds between cycles (default: 0, maximum 2147483.647) */
   delayBetweenCycles?: number;
 }
 

@@ -148,7 +148,7 @@ toryo status               # check metrics + agent trust
 toryo dashboard            # open web dashboard
 ```
 
-When supplied, `--cycles` must be a positive integer; omit it for unlimited cycles.
+When supplied, `--cycles` must be a positive integer; omit it for unlimited cycles. Set `delayBetweenCycles` in the config (nonnegative seconds, default 0) to pace successive cycles, including after recorded infrastructure failures. A finite run does not wait after its final cycle, and stopping interrupts an active pause.
 Invalid or unknown `run` options stop execution before any adapter is contacted.
 The core API likewise rejects empty task lists, invalid cycle numbers, and
 invalid `maxCycles` values before starting work. Both cycle numbers and limits

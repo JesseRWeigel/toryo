@@ -510,7 +510,11 @@ export async function createOrchestrator(options: OrchestratorOptions) {
     let cycleNum = startCycle;
 
     let shuttingDown = false;
-    const shutdown = () => { shuttingDown = true; };
+    let cancelDelay: (() => void) | undefined;
+    const shutdown = () => {
+      shuttingDown = true;
+      cancelDelay?.();
+    };
     requestRunStop = shutdown;
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
@@ -529,12 +533,6 @@ export async function createOrchestrator(options: OrchestratorOptions) {
         try {
           const result = await runCycle(cycleNum, task);
           results.push(result);
-
-          // Delay between cycles if configured
-          const delay = config.delayBetweenCycles;
-          if (delay && delay > 0 && !shuttingDown) {
-            await new Promise((r) => setTimeout(r, delay * 1000));
-          }
         } catch (error) {
           if (shuttingDown) {
             // Interrupted mid-cycle — log as skip
@@ -567,6 +565,24 @@ export async function createOrchestrator(options: OrchestratorOptions) {
           } else {
             throw error;
           }
+        }
+
+        // Pause only before another cycle, including after recorded infrastructure
+        // failures, so a failing continuous run cannot spin at full speed.
+        if (shuttingDown || (maxCycles !== undefined && cycleNum - startCycle + 1 >= maxCycles)) break;
+        const delay = config.delayBetweenCycles;
+        if (delay && delay > 0) {
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(() => {
+              cancelDelay = undefined;
+              resolve();
+            }, delay * 1000);
+            cancelDelay = () => {
+              clearTimeout(timer);
+              cancelDelay = undefined;
+              resolve();
+            };
+          });
         }
 
         cycleNum++;

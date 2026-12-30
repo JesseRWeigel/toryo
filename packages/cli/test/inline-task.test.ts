@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 
 describe.skipIf(process.platform === 'win32')('CLI inline task execution', () => {
-  it('executes an omitted-fields shorthand through the real CLI and a mock adapter', () => {
+  it.each([1, 2])('executes inline tasks through the CLI with %i requested cycle(s)', (cycles) => {
     const dir = mkdtempSync(join(tmpdir(), 'toryo-inline-task-'));
     try {
       const bin = join(dir, 'bin');
@@ -21,7 +21,7 @@ const fs = require('node:fs');
 const prompt = fs.readFileSync(0, 'utf8');
 const marker = '## Captured review evidence (JSON)\\n';
 const index = prompt.lastIndexOf(marker);
-fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify({ prompt, review: index !== -1 }) + '\\n');
+fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify({ prompt, review: index !== -1, time: Date.now() }) + '\\n');
 if (index === -1) {
   console.log('Mock work');
 } else {
@@ -33,8 +33,9 @@ if (index === -1) {
         agents: { coder: { adapter: 'codex', strengths: ['code', 'review'], timeout: 10 } },
         tasks: [{ id: 'short', name: 'Short', description: 'Synthetic task' }],
         ratchet: { maxRetries: 0, gitStrategy: 'none' },
+        delayBetweenCycles: 1,
       }));
-      const result = spawnSync(process.execPath, [cli, 'run', '--cycles', '1'], {
+      const result = spawnSync(process.execPath, [cli, 'run', '--cycles', String(cycles)], {
         cwd: dir,
         env: { ...process.env, PATH: bin + delimiter + process.env.PATH, TEST_CALLS: marker },
         encoding: 'utf8',
@@ -44,12 +45,13 @@ if (index === -1) {
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(result.stdout).toContain('KEEP (8/10)');
       const calls = readFileSync(marker, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-      expect(calls).toHaveLength(4);
-      expect(calls.map(call => call.review)).toEqual([false, false, false, true]);
+      expect(calls).toHaveLength(4 * cycles);
+      expect(calls.map(call => call.review)).toEqual(Array.from({ length: cycles }, () => [false, false, false, true]).flat());
+      if (cycles === 2) expect(calls[4].time - calls[3].time).toBeGreaterThanOrEqual(1000);
       expect(calls.slice(0, 3).every(call => call.prompt.includes('Synthetic task'))).toBe(true);
       const reviewDir = join(dir, '.toryo', 'reviews');
       const reports = readdirSync(reviewDir);
-      expect(reports).toHaveLength(1);
+      expect(reports).toHaveLength(cycles);
       const report = JSON.parse(readFileSync(join(reviewDir, reports[0]), 'utf8'));
       expect(report.task).toBe('short');
       expect(report.review).toMatchObject({ score: 8, verdict: 'pass' });
