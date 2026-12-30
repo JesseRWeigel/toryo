@@ -3,7 +3,7 @@
 import { resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { BUILT_IN_PHASES, createOrchestrator, loadSpecs, validateConfig } from 'toryo-core';
+import { BUILT_IN_PHASES, createMetrics, createOrchestrator, loadSpecs, validateConfig } from 'toryo-core';
 import { createAdapter } from 'toryo-adapters';
 import type { ToryoConfig, AgentAdapter, ToryoEvent } from 'toryo-core';
 
@@ -301,9 +301,17 @@ async function runCommand(args: string[]) {
     },
   });
 
-  // Load starting cycle from metrics
+  // Recorded crashes/skips advance the rotation without scoring an agent.
+  // Resume after both sources: the metrics snapshot can legitimately lag
+  // behind the results ledger (and vice versa after interrupted persistence).
   const metrics = orchestrator.getMetrics();
-  const startCycle = metrics.cyclesCompleted + 1;
+  const previousRows = await createMetrics(config.outputDir).loadResults();
+  const lastCycle = previousRows.reduce((latest, row) =>
+    Number.isSafeInteger(row.cycle) && row.cycle > 0 &&
+    ['keep', 'discard', 'crash', 'skip'].includes(row.status)
+      ? Math.max(latest, row.cycle) : latest,
+  metrics.cyclesCompleted);
+  const startCycle = lastCycle + 1;
 
   await orchestrator.run(tasks, startCycle, maxCycles);
 
