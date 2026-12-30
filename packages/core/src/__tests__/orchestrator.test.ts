@@ -1,6 +1,6 @@
 import { structuredReview } from './review-fixture.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdir, rm, readFile, readdir } from 'node:fs/promises';
+import { mkdir, rm, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createOrchestrator } from '../orchestrator.js';
 import type { ToryoConfig, AgentAdapter, AdapterSendOptions, AdapterResponse, TaskSpec, ToryoEvent } from '../types.js';
@@ -81,6 +81,19 @@ afterEach(async () => {
 });
 
 describe('createOrchestrator', () => {
+  it('does not start agents if their persisted trust metrics are damaged', async () => {
+    const path = join(OUTPUT_DIR, 'metrics.json');
+    const damaged = '{"cyclesCompleted":100,"totalTasks":';
+    await writeFile(path, damaged);
+    const worker = createMockAdapter();
+    const send = vi.spyOn(worker, 'send');
+    await expect(createOrchestrator({
+      config: makeConfig(), adapters: {mock: worker, 'mock-scorer': createScoringAdapter(8)}, cwd: TEST_DIR,
+    })).rejects.toThrow(/Invalid metrics store/);
+    expect(send).not.toHaveBeenCalled();
+    expect(await readFile(path, 'utf-8')).toBe(damaged);
+  });
+
   it('runs a single cycle with keep verdict', async () => {
     const config = makeConfig();
     const orchestrator = await createOrchestrator({

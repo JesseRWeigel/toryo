@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createMetrics } from '../metrics.js';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, readdir, open, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GlobalMetrics, ResultRow } from '../types.js';
@@ -41,6 +41,29 @@ describe('createMetrics', () => {
       });
     });
 
+    it.each([
+      '{"cyclesCompleted":',
+      '{}',
+      '{"cyclesCompleted":2,"totalTasks":2,"successRate":1,"agents":{"worker":{"scores":null}}}',
+    ])('refuses invalid persisted metrics without resetting history (%s)', async (raw) => {
+      const path = join(tempDir, 'metrics.json');
+      await writeFile(path, raw);
+      const m = createMetrics(tempDir);
+      await expect(m.loadMetrics()).rejects.toThrow(/Invalid metrics store/);
+      expect(await readFile(path, 'utf-8')).toBe(raw);
+    });
+
+    it('does not mistake an unreadable path for a missing file', async () => {
+      await mkdir(join(tempDir, 'metrics.json'));
+      await expect(createMetrics(tempDir).loadMetrics()).rejects.toThrow();
+    });
+
+    it('retains additional persisted fields from newer versions', async () => {
+      const data = {cyclesCompleted: 1, totalTasks: 1, successRate: 1, agents: {}, future: 'metadata'};
+      await writeFile(join(tempDir, 'metrics.json'), JSON.stringify(data));
+      expect(await createMetrics(tempDir).loadMetrics()).toEqual(data);
+    });
+
     it('loads saved metrics', async () => {
       const m = createMetrics(tempDir);
       const data: GlobalMetrics = {
@@ -67,6 +90,33 @@ describe('createMetrics', () => {
       });
       const content = await readFile(join(nestedDir, 'metrics.json'), 'utf-8');
       expect(JSON.parse(content)).toHaveProperty('cyclesCompleted', 0);
+    });
+
+    it('refuses to replace a valid snapshot with invalid metrics', async () => {
+      const m = createMetrics(tempDir);
+      const valid = {cyclesCompleted: 1, totalTasks: 1, successRate: 1, agents: {}};
+      await m.saveMetrics(valid);
+      const path = join(tempDir, 'metrics.json');
+      const before = await readFile(path, 'utf-8');
+      await expect(m.saveMetrics({...valid, successRate: NaN})).rejects.toThrow();
+      expect(await readFile(path, 'utf-8')).toBe(before);
+      expect(await readdir(tempDir)).toEqual(['metrics.json']);
+    });
+
+    it('replaces the snapshot rather than truncating data held by an existing reader', async () => {
+      const m = createMetrics(tempDir);
+      const previous = {cyclesCompleted: 1, totalTasks: 1, successRate: 1, agents: {}};
+      const next = {...previous, cyclesCompleted: 2, totalTasks: 2};
+      await m.saveMetrics(previous);
+      const handle = await open(join(tempDir, 'metrics.json'), 'r');
+      try {
+        await m.saveMetrics(next);
+        expect(JSON.parse(await handle.readFile('utf-8'))).toEqual(previous);
+        expect(await m.loadMetrics()).toEqual(next);
+        expect(await readdir(tempDir)).toEqual(['metrics.json']);
+      } finally {
+        await handle.close();
+      }
     });
 
     it('overwrites existing metrics', async () => {

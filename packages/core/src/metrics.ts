@@ -1,10 +1,30 @@
-import { readFile, writeFile, appendFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { z } from 'zod';
 import type { ResultRow, GlobalMetrics, AgentMetrics, CycleVerdict } from './types.js';
 
 const RESULTS_HEADER = 'timestamp\tcycle\ttask\tagent\tscore\tstatus\tdescription';
 const METRICS_FILE = 'metrics.json';
 const RESULTS_FILE = 'results.tsv';
+
+const count = z.number().int().nonnegative();
+const rate = z.number().min(0).max(1);
+const score = z.number().min(0).max(10);
+const AgentMetricsSchema = z.object({
+  agentId: z.string(),
+  tasksCompleted: count,
+  avgScore: score,
+  scores: z.array(score),
+  successRate: rate,
+  successCount: count.optional(),
+});
+const GlobalMetricsSchema = z.object({
+  cyclesCompleted: count,
+  totalTasks: count,
+  successRate: rate,
+  successCount: count.optional(),
+  agents: z.record(z.string(), AgentMetricsSchema),
+});
 
 export function createMetrics(outputDir: string) {
   const metricsPath = join(outputDir, METRICS_FILE);
@@ -15,10 +35,11 @@ export function createMetrics(outputDir: string) {
   }
 
   async function loadMetrics(): Promise<GlobalMetrics> {
+    let raw: string;
     try {
-      const data = await readFile(metricsPath, 'utf-8');
-      return JSON.parse(data);
-    } catch {
+      raw = await readFile(metricsPath, 'utf-8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       return {
         cyclesCompleted: 0,
         totalTasks: 0,
@@ -26,11 +47,29 @@ export function createMetrics(outputDir: string) {
         agents: {},
       };
     }
+    try {
+      const data: GlobalMetrics = JSON.parse(raw);
+      GlobalMetricsSchema.parse(data);
+      return data; // Retain unknown fields from newer versions.
+    } catch (error) {
+      throw new Error(`Invalid metrics store at ${metricsPath}; existing data was not modified`, {cause: error});
+    }
   }
 
   async function saveMetrics(metrics: GlobalMetrics): Promise<void> {
+    GlobalMetricsSchema.parse(metrics);
+    const snapshot = JSON.stringify(metrics, null, 2);
     await ensureDir();
-    await writeFile(metricsPath, JSON.stringify(metrics, null, 2));
+    // Publish only a complete snapshot. Interruption before rename leaves
+    // the last valid metrics (including trust history) untouched.
+    const tempDir = await mkdtemp(join(outputDir, '.metrics-'));
+    try {
+      const tempPath = join(tempDir, METRICS_FILE);
+      await writeFile(tempPath, snapshot, {encoding: 'utf-8', mode: 0o600});
+      await rename(tempPath, metricsPath);
+    } finally {
+      await rm(tempDir, {recursive: true, force: true});
+    }
   }
 
   async function appendResult(row: ResultRow): Promise<void> {
