@@ -76,7 +76,7 @@ async function main() {
   }
 }
 
-async function loadConfig(args: string[]): Promise<ToryoConfig> {
+async function loadRawConfig(args: string[]): Promise<unknown> {
   const configIndex = args.indexOf('--config') !== -1 ? args.indexOf('--config') : args.indexOf('-c');
   const configPath = configIndex !== -1
     ? args[configIndex + 1]
@@ -84,7 +84,21 @@ async function loadConfig(args: string[]): Promise<ToryoConfig> {
   return readConfig(configPath);
 }
 
-async function readConfig(path: string): Promise<ToryoConfig> {
+// All commands that act on configuration should see exactly the same validated
+// values (including schema defaults) as `run` and `check`.
+function requireValidConfig(raw: unknown): ToryoConfig {
+  const validation = validateConfig(raw);
+  if (!validation.success || !validation.config) {
+    throw new Error(`Invalid config:\n${(validation.errors ?? []).map(error => `  - ${error}`).join('\n')}`);
+  }
+  return validation.config;
+}
+
+async function loadConfig(args: string[]): Promise<ToryoConfig> {
+  return requireValidConfig(await loadRawConfig(args));
+}
+
+async function readConfig(path: string): Promise<unknown> {
   const configPath = resolve(path);
   let raw: string;
   try {
@@ -205,14 +219,8 @@ async function runCommand(args: string[]) {
     console.log(USAGE);
     return;
   }
-  const rawConfig = await readConfig(options.config ?? 'toryo.config.json');
-  // Apply the same validation and defaults as `toryo check` before any adapter
-  // availability probes or orchestration. Never run an invalid configuration.
-  const validation = validateConfig(rawConfig);
-  if (!validation.success || !validation.config) {
-    throw new Error(`Invalid config:\n${(validation.errors ?? []).map(error => `  - ${error}`).join('\n')}`);
-  }
-  const config = validation.config;
+  // Validate and apply schema defaults before any adapter probe or run.
+  const config = requireValidConfig(await readConfig(options.config ?? 'toryo.config.json'));
   const { maxCycles } = options;
   const cwd = process.cwd();
 
@@ -724,7 +732,7 @@ async function exportCommand(args: string[]) {
 }
 
 async function checkCommand(args: string[]) {
-  const rawConfig = await loadConfig(args);
+  const rawConfig = await loadRawConfig(args);
   const { validateConfig } = await import('toryo-core');
   const { createAdapter } = await import('toryo-adapters');
 
