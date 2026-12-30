@@ -36,6 +36,20 @@ describe('validateConfig', () => {
     });
   });
 
+  it('preserves the documented pause between cycles, including zero and fractional seconds', () => {
+    for (const delay of [0, 0.25, 30, 2147483.647]) {
+      const result = validateConfig({ ...VALID_CONFIG, delayBetweenCycles: delay });
+      expect(result.success).toBe(true);
+      expect(result.config!.delayBetweenCycles).toBe(delay);
+    }
+  });
+
+  it.each([-1, Infinity, NaN, '30', 2147483.648])('rejects unsafe cycle delay %s', delay => {
+    const result = validateConfig({ ...VALID_CONFIG, delayBetweenCycles: delay });
+    expect(result.success).toBe(false);
+    expect(result.errors?.join(' ')).toContain('delayBetweenCycles');
+  });
+
   it('rejects empty agents', () => {
     const result = validateConfig({ agents: {}, tasks: './specs/' });
     expect(result.success).toBe(false);

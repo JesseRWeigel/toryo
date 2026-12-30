@@ -1,5 +1,5 @@
 import { structuredReview } from './review-fixture.js';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdir, rm, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createOrchestrator } from '../orchestrator.js';
@@ -94,6 +94,86 @@ describe('createOrchestrator', () => {
     expect(results[0].verdict).toBe('keep');
     expect(results[0].finalScore).toBe(8);
     expect(results[0].task).toBe('test-task');
+  });
+
+  it('does not schedule a pause after the final requested cycle', async () => {
+    const orchestrator = await createOrchestrator({
+      config: makeConfig({ delayBetweenCycles: 0.25 }),
+      adapters: { mock: createMockAdapter(), 'mock-scorer': createScoringAdapter(8) },
+      cwd: TEST_DIR,
+    });
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      expect(await orchestrator.run([TASK], 1, 1)).toHaveLength(1);
+      expect(timer.mock.calls.filter(call => call[1] === 250)).toHaveLength(0);
+    } finally {
+      timer.mockRestore();
+    }
+  });
+
+  it('interrupts an active inter-cycle pause on stop and does not dispatch another cycle', async () => {
+    const orchestrator = await createOrchestrator({
+      config: makeConfig({ delayBetweenCycles: 0.25 }),
+      adapters: { mock: createMockAdapter(), 'mock-scorer': createScoringAdapter(8) },
+      cwd: TEST_DIR,
+    });
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    const clear = vi.spyOn(globalThis, 'clearTimeout');
+    try {
+      let settled = false;
+      const run = orchestrator.run([TASK], 1, 3).finally(() => { settled = true; });
+      // Wait for the actual delay to be queued, not just cycle:complete:
+      // the cycle still persists its knowledge after that event.
+      while (!settled && !timer.mock.calls.some(call => call[1] === 250)) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      const index = timer.mock.calls.findIndex(call => call[1] === 250);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const handle = timer.mock.results[index].value;
+      orchestrator.stop();
+      expect(await run).toHaveLength(1);
+      expect(clear.mock.calls.some(call => call[0] === handle)).toBe(true);
+      expect(orchestrator.getMetrics().cyclesCompleted).toBe(1);
+    } finally {
+      timer.mockRestore();
+      clear.mockRestore();
+    }
+    expect(await orchestrator.run([TASK], 2, 1)).toHaveLength(1);
+  });
+
+  it('applies the configured pause after a recorded infrastructure failure', async () => {
+    let calls = 0;
+    const worker = createMockAdapter();
+    let pauseCountAtSecondCycle = -1;
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    const orchestrator = await createOrchestrator({
+      config: makeConfig({ delayBetweenCycles: 0.25 }),
+      adapters: {
+        mock: {
+          ...worker,
+          async send(options) {
+            if (++calls === 1) return { output: '', error: 'Timeout exceeded', durationMs: 1, infraFailure: true };
+            return worker.send(options);
+          },
+        },
+        'mock-scorer': createScoringAdapter(8),
+      },
+      cwd: TEST_DIR,
+      onEvent(event) {
+        if (event.type === 'cycle:start' && event.cycle === 2) {
+          pauseCountAtSecondCycle = timer.mock.calls.filter(call => call[1] === 250).length;
+        }
+      },
+    });
+    try {
+      const result = await orchestrator.run([TASK], 1, 2);
+      expect(result.map(cycle => cycle.cycleNumber)).toEqual([2]);
+      expect(pauseCountAtSecondCycle).toBe(1);
+      expect(timer.mock.calls.filter(call => call[1] === 250)).toHaveLength(1);
+      expect(await readFile(join(OUTPUT_DIR, 'results.tsv'), 'utf8')).toContain('Infrastructure failure');
+    } finally {
+      timer.mockRestore();
+    }
   });
 
   it('rejects invalid run bounds and empty queues before dispatch or persistence', async () => {

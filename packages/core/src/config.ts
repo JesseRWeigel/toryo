@@ -124,6 +124,8 @@ const ToryoConfigSchema = z.object({
   notifications: NotificationSchema,
   phases: z.array(z.string()).optional(),
   context: ProjectContextSchema,
+  // Node timers overflow to 1ms above the signed 32-bit millisecond limit.
+  delayBetweenCycles: z.number().min(0).max(2147483.647).optional(),
 });
 
 export interface ConfigValidationResult {
