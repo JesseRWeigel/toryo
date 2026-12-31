@@ -126,8 +126,19 @@ app.get('/api/config', async (c) => {
     if (!existsSync(CONFIG_FILE)) return c.json({});
     const raw = await readFile(CONFIG_FILE, 'utf-8');
     const config = JSON.parse(raw);
-    // Only expose agent configs (not secrets)
-    return c.json({ agents: config.agents || {} });
+    // The browser only needs display names. Do not forward additional config,
+    // which may contain private tool details or unvalidated custom credentials.
+    const agents = Object.fromEntries(
+      Object.entries(config.agents || {}).flatMap(([id, profile]) => {
+        if (!profile || typeof profile !== 'object') return [];
+        const { adapter, model } = profile as Record<string, unknown>;
+        return [[id, {
+          ...(typeof adapter === 'string' ? { adapter } : {}),
+          ...(typeof model === 'string' ? { model } : {}),
+        }]];
+      }),
+    );
+    return c.json({ agents });
   } catch {
     return c.json({});
   }
