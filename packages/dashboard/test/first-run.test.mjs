@@ -20,6 +20,10 @@ test('a dashboard opened before the first run receives the first results without
   const root = await mkdtemp(join(tmpdir(), 'toryo-dashboard-test-'));
   const output = join(root, 'not-yet-created');
   const config = join(root, 'toryo.config.json');
+  const specs = join(root, 'specs');
+  await mkdir(specs);
+  const specId = 'draft & notes #1';
+  await writeFile(join(specs, specId + '.md'), 'original sample');
   await writeFile(config, JSON.stringify({
     agents: {
       builder: { adapter: 'codex', model: 'sample-model', tools: ['internal-tool'], extra: { token: 'synthetic-config-value' } },
@@ -28,7 +32,7 @@ test('a dashboard opened before the first run receives the first results without
   }));
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
     cwd: new URL('..', import.meta.url),
-    env: { ...process.env, TORYO_DASH_PORT: '0', TORYO_OUTPUT_DIR: output, TORYO_CONFIG_FILE: config },
+    env: { ...process.env, TORYO_DASH_PORT: '0', TORYO_OUTPUT_DIR: output, TORYO_CONFIG_FILE: config, TORYO_SPECS_DIR: specs },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let socket;
@@ -60,6 +64,23 @@ test('a dashboard opened before the first run receives the first results without
       builder: { adapter: 'codex', model: 'sample-model' },
       reviewer: { adapter: 'ollama' },
     } });
+  });
+
+  await t.test('spec API accepts encoded filenames from the dashboard', async () => {
+    const base = `http://127.0.0.1:${port}/api/specs`;
+    const listed = await (await fetch(base)).json();
+    assert.deepEqual(listed, [{ id: specId, filename: specId + '.md', content: 'original sample' }]);
+    const url = `${base}/${encodeURIComponent(specId)}`;
+    assert.equal((await (await fetch(url)).json()).content, 'original sample');
+    const saved = await fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'updated sample' }),
+    });
+    assert.equal(saved.status, 200);
+    assert.equal((await (await fetch(url)).json()).content, 'updated sample');
+    assert.equal((await fetch(url, { method: 'DELETE' })).status, 200);
+    assert.equal((await fetch(url)).status, 404);
   });
 
   const firstMetrics = { cyclesCompleted: 1, totalTasks: 1, successRate: 1, agents: {} };
