@@ -203,7 +203,7 @@ test('a dashboard opened before the first run receives the first results without
     const onMessage = ({ data }) => {
       const state = JSON.parse(data);
       if (state.type === 'state:full' && state.metrics?.cyclesCompleted === cycle &&
-          state.results?.length === cycle) {
+          state.results?.some(row => row.task === (cycle === 2 ? 'task-skip' : 'task-1'))) {
         socket.removeEventListener('message', onMessage);
         resolve(state);
       }
@@ -215,21 +215,42 @@ test('a dashboard opened before the first run receives the first results without
   assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/api/results`)).json(), []);
   await mkdir(output, { recursive: true });
   await writeFile(join(output, 'metrics.json'), JSON.stringify(firstMetrics));
-  await writeFile(join(output, 'results.tsv'), [
+  const resultsPath = join(output, 'results.tsv');
+  const raw = [
     'timestamp\tcycle\ttask\tagent\tscore\tstatus\tdescription',
     '2026-12-22T00:00:00Z\t1\ttask-1\tagent-1\t7.5\tkeep\tSynthetic completion',
+    '2026-12-22T00:00:00Z\t999partial\ttask-bad-cycle\tagent-1\t7.5\tkeep\tFictitious cycle',
+    '2026-12-22T00:00:00Z\t1\ttask-bad-score\tagent-1\tNaN\tkeep\tWould serialize as null',
+    '2026-12-22T00:00:00Z\t1\ttask-infinity\tagent-1\tInfinity\tkeep\tWould serialize as null',
+    '2026-12-22T00:00:00Z\t1\ttask-short\tagent-1',
+    '2026-12-22T00:00:00Z\t1\ttask-range\tagent-1\t11\tkeep\tImpossible score',
+    '2026-12-22T00:00:00Z\t1\ttask-unknown-status\tagent-1\t8\tunknown\tUnknown verdict',
     '',
-  ].join('\n'));
+  ].join('\r\n');
+  await writeFile(resultsPath, raw);
   const state = await withTimeout(firstState, 'Connected dashboard never received first run results');
   assert.deepEqual(state.metrics, firstMetrics);
-  assert.equal(state.results[0].description, 'Synthetic completion');
+  await t.test('REST and live results ignore malformed rows without losing legitimate results', async () => {
+    const expected = [{ timestamp: '2026-12-22T00:00:00Z', cycle: 1, task: 'task-1',
+      agent: 'agent-1', score: 7.5, status: 'keep', description: 'Synthetic completion' }];
+    const rest = await (await fetch(`http://127.0.0.1:${port}/api/results`)).json();
+    assert.deepEqual({ rest, live: state.results }, { rest: expected, live: expected });
+    assert.equal(await readFile(resultsPath, 'utf8'), raw);
+  });
 
   const secondState = waitForCycle(2);
   const secondMetrics = { ...firstMetrics, cyclesCompleted: 2, totalTasks: 2 };
   await writeFile(join(output, 'metrics.json'), JSON.stringify(secondMetrics));
   await appendFile(join(output, 'results.tsv'),
-    '2026-12-22T00:01:00Z\t2\ttask-2\tagent-1\t8.0\tkeep\tSecond completion\n');
+    '2026-12-22T00:01:00Z\t2\ttask-2\tagent-1\t8.0\tkeep\tSecond completion\n' +
+    '2026-12-22T00:01:00Z\t3\ttask-crash\tagent-1\t0.0\tcrash\t\n' +
+    '2026-12-22T00:01:00Z\t4\ttask-skip\tagent-1\t0.0\tskip\tNot run\n');
   const updated = await withTimeout(secondState, 'Connected dashboard never received updated results');
   assert.deepEqual(updated.metrics, secondMetrics);
-  assert.equal(updated.results[1].description, 'Second completion');
+  assert.deepEqual(updated.results.slice(1), [
+    { timestamp: '2026-12-22T00:01:00Z', cycle: 2, task: 'task-2', agent: 'agent-1', score: 8, status: 'keep', description: 'Second completion' },
+    { timestamp: '2026-12-22T00:01:00Z', cycle: 3, task: 'task-crash', agent: 'agent-1', score: 0, status: 'crash', description: '' },
+    { timestamp: '2026-12-22T00:01:00Z', cycle: 4, task: 'task-skip', agent: 'agent-1', score: 0, status: 'skip', description: 'Not run' },
+  ]);
+
 });
