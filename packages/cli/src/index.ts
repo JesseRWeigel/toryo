@@ -76,12 +76,16 @@ async function main() {
   }
 }
 
-async function loadRawConfig(args: string[]): Promise<unknown> {
+function selectedConfigPath(args: string[]): string {
   const configIndex = args.indexOf('--config') !== -1 ? args.indexOf('--config') : args.indexOf('-c');
   const configPath = configIndex !== -1
     ? args[configIndex + 1]
     : 'toryo.config.json';
-  return readConfig(configPath);
+  return resolve(configPath);
+}
+
+async function loadRawConfig(args: string[]): Promise<unknown> {
+  return readConfig(selectedConfigPath(args));
 }
 
 // All commands that act on configuration should see exactly the same validated
@@ -519,7 +523,8 @@ Focus on:
 }
 
 async function dashboardCommand(args: string[]) {
-  const config = await loadConfig(args);
+  const configPath = selectedConfigPath(args);
+  const config = requireValidConfig(await readConfig(configPath));
   const { resolve: pathResolve } = await import('node:path');
 
   const outputDir = pathResolve(config.outputDir);
@@ -551,7 +556,14 @@ async function dashboardCommand(args: string[]) {
 
   const { spawn } = await import('node:child_process');
   const child = spawn('node', [serverPath], {
-    env: { ...process.env, TORYO_OUTPUT_DIR: outputDir },
+    // All dashboard paths must refer to the same selected project. Do not
+    // show agent metadata or edit task files from a different configuration.
+    env: {
+      ...process.env,
+      TORYO_OUTPUT_DIR: outputDir,
+      TORYO_CONFIG_FILE: configPath,
+      ...(typeof config.tasks === 'string' ? { TORYO_SPECS_DIR: pathResolve(config.tasks) } : {}),
+    },
     stdio: 'inherit',
   });
 
