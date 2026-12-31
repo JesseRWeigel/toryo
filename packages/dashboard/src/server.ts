@@ -74,21 +74,21 @@ async function readResults(): Promise<ResultRow[]> {
   try {
     if (!existsSync(RESULTS_FILE)) return [];
     const raw = await readFile(RESULTS_FILE, 'utf-8');
-    const lines = raw.trim().split('\n');
-    if (lines.length < 2) return [];
-    // Skip header line
-    return lines.slice(1).map((line) => {
-      const parts = line.split('\t');
-      return {
-        timestamp: parts[0] || '',
-        cycle: parseInt(parts[1] || '0', 10),
-        task: parts[2] || '',
-        agent: parts[3] || '',
-        score: parseFloat(parts[4] || '0'),
-        status: parts[5] || '',
-        description: parts[6] || '',
-      };
-    }).filter(r => !isNaN(r.cycle));
+    // Match core metrics.loadResults(): partial writes and corrupt rows
+    // must not appear as fictitious scores. In particular NaN/Infinity
+    // would serialize as null and break the browser's score.toFixed().
+    return raw.split(/\r?\n/).slice(1).flatMap((line): ResultRow[] => {
+      const fields = line.split('\t');
+      if (fields.length !== 7) return [];
+      const [timestamp, cycle, task, agent, score, status, description] = fields;
+      const cycleNumber = Number(cycle);
+      const scoreNumber = Number(score);
+      if (!timestamp.trim() || !task.trim() || !agent.trim() ||
+          !/^\d+$/.test(cycle) || !Number.isSafeInteger(cycleNumber) || cycleNumber <= 0 ||
+          !/^\d+(?:\.\d+)?$/.test(score) || !Number.isFinite(scoreNumber) || scoreNumber > 10 ||
+          !['keep', 'discard', 'crash', 'skip'].includes(status)) return [];
+      return [{ timestamp, cycle: cycleNumber, task, agent, score: scoreNumber, status, description }];
+    });
   } catch {
     return [];
   }
