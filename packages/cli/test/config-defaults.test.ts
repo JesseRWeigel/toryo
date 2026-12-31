@@ -25,7 +25,7 @@ function withProject(config: object, outputDir: string, test: (dir: string) => v
     // no port, network connection, provider, or actual service is needed.
     const serverDir = join(dir, 'packages', 'dashboard', 'dist');
     mkdirSync(serverDir, { recursive: true });
-    writeFileSync(join(serverDir, 'server.js'), 'console.log("Dashboard target: " + process.env.TORYO_OUTPUT_DIR);\n');
+    writeFileSync(join(serverDir, 'server.js'), 'console.log("Dashboard target: " + process.env.TORYO_OUTPUT_DIR); console.log("Dashboard config: " + process.env.TORYO_CONFIG_FILE); console.log("Dashboard specs: " + process.env.TORYO_SPECS_DIR);\n');
     test(dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -68,6 +68,21 @@ describe('CLI reporting and dashboard share the run and preflight config default
       else if (name === 'export') expect(result.stdout).toContain('Exported 1 results');
       else expect(result.stdout).toContain(`Dashboard target: ${join(dir, 'custom-output')}`);
       expect(existsSync(join(dir, '.toryo'))).toBe(false);
+    });
+  });
+
+  it('routes dashboard configuration and spec editing to the selected project files', () => {
+    withProject({ ...minimal, tasks: 'custom specs', outputDir: 'custom-output' }, 'custom-output', dir => {
+      // Simulate the default config and inherited environment pointing at another project.
+      writeFileSync(join(dir, 'toryo.config.json'), JSON.stringify(minimal));
+      const result = spawnSync(process.execPath, [cli, 'dashboard', '-c', 'config.json'], {
+        cwd: dir, encoding: 'utf8', timeout: 10000,
+        env: { ...process.env, TORYO_CONFIG_FILE: 'wrong.json', TORYO_SPECS_DIR: 'wrong-specs' },
+      });
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout).toContain(`Dashboard target: ${join(dir, 'custom-output')}`);
+      expect(result.stdout).toContain(`Dashboard config: ${join(dir, 'config.json')}`);
+      expect(result.stdout).toContain(`Dashboard specs: ${join(dir, 'custom specs')}`);
     });
   });
 
