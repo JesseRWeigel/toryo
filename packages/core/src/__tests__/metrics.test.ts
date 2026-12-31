@@ -174,6 +174,18 @@ describe('createMetrics', () => {
       expect(results).toEqual([]);
     });
 
+    it('does not treat a non-file ledger as missing', async () => {
+      await mkdir(join(tempDir, 'results.tsv'));
+      await expect(createMetrics(tempDir).loadResults()).rejects.toThrow();
+    });
+
+    it('retains an empty description and supports CRLF line endings', async () => {
+      const path = join(tempDir, 'results.tsv');
+      await writeFile(path, 'timestamp\tcycle\ttask\tagent\tscore\tstatus\tdescription\r\n' +
+        '2026-03-19T10:00:00Z\t1\ttest-task\tagent-1\t7.5\tkeep\t\r\n');
+      expect(await createMetrics(tempDir).loadResults()).toEqual([makeRow({description: ''})]);
+    });
+
     it('parses saved results correctly', async () => {
       const m = createMetrics(tempDir);
       await m.appendResult(makeRow({ score: 7.5, cycle: 3, agent: 'senku' }));

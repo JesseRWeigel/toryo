@@ -97,26 +97,31 @@ export function createMetrics(outputDir: string) {
   }
 
   async function loadResults(): Promise<ResultRow[]> {
+    let data: string;
     try {
-      const data = await readFile(resultsPath, 'utf-8');
-      const lines = data.trim().split('\n').slice(1); // skip header
-      return lines
-        .filter((line) => line.trim())
-        .map((line) => {
-          const [timestamp, cycle, task, agent, score, status, description] = line.split('\t');
-          return {
-            timestamp,
-            cycle: Number(cycle),
-            task,
-            agent,
-            score: Number(score),
-            status: status as CycleVerdict,
-            description: description ?? '',
-          };
-        });
-    } catch {
-      return [];
+      data = await readFile(resultsPath, 'utf-8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
     }
+    // A partial or malformed row must not become a fictitious scored cycle
+    // in status, history, export, or the resume cursor. Preserve all bytes
+    // on disk, and retain valid rows (including unscored crashes/skips).
+    return data.split(/\r?\n/).slice(1).flatMap((line): ResultRow[] => {
+      const fields = line.split('\t');
+      if (fields.length !== 7) return [];
+      const [timestamp, cycle, task, agent, score, status, description] = fields;
+      const cycleNumber = Number(cycle);
+      const scoreNumber = Number(score);
+      if (!timestamp.trim() || !task.trim() || !agent.trim() ||
+          !/^\d+$/.test(cycle) || !Number.isSafeInteger(cycleNumber) || cycleNumber <= 0 ||
+          !/^\d+(?:\.\d+)?$/.test(score) || !Number.isFinite(scoreNumber) || scoreNumber > 10 ||
+          !['keep', 'discard', 'crash', 'skip'].includes(status)) return [];
+      return [{
+        timestamp, cycle: cycleNumber, task, agent, score: scoreNumber,
+        status: status as CycleVerdict, description,
+      }];
+    });
   }
 
   // Count a reviewed group once overall without inventing individual scores.
