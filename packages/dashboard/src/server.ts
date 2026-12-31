@@ -99,6 +99,22 @@ async function readResults(): Promise<ResultRow[]> {
 const app = new Hono();
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 
+// This local editor has no authentication. Restrict both HTTP and WebSocket
+// requests to the actual loopback listener; reject unrelated browser origins.
+let listenerPort = PORT;
+app.use('*', async (c, next) => {
+  const host = c.req.header('host')?.toLowerCase();
+  const portSuffix = listenerPort === 80 ? '' : `:${listenerPort}`;
+  if (host !== `localhost${portSuffix}` && host !== `127.0.0.1${portSuffix}`) {
+    return c.text('Invalid dashboard host', 403);
+  }
+  const origin = c.req.header('origin');
+  if (origin !== undefined && origin !== `http://${host}`) {
+    return c.text('Invalid dashboard origin', 403);
+  }
+  await next();
+});
+
 // Track connected clients
 const clients = new Set<WSContext>();
 
@@ -341,7 +357,8 @@ console.log(`[dashboard] Watching ${OUTPUT_DIR} for changes`);
 
 // --- Start server ---
 
-const server = serve({ fetch: app.fetch, port: PORT }, (info) => {
+const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: PORT }, (info) => {
+  listenerPort = info.port;
   console.log(`
   ┌─────────────────────────────────────────┐
   │  棟梁 Toryo Dashboard                   │

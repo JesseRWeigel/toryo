@@ -16,7 +16,7 @@ Or with a specific config file:
 npx toryo dashboard --config ./my-config.json
 ```
 
-The dashboard starts at `http://localhost:3100` by default.
+The dashboard starts at `http://localhost:3100` by default. It binds to IPv4 loopback (127.0.0.1) and only accepts that address or localhost as the request host, with same-origin browser requests. The dashboard is a local, unauthenticated editor; do not expose it through a proxy or tunnel.
 
 ## Customizing the Port
 

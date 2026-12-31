@@ -5,6 +5,7 @@ import { appendFile, mkdtemp, mkdir, writeFile, readFile, symlink, rm } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { request } from 'node:http';
 
 function withTimeout(promise, description, timeout = 10000) {
   let timer;
@@ -57,6 +58,47 @@ test('a dashboard opened before the first run receives the first results without
     child.once('error', reject);
     child.once('exit', (code) => reject(new Error(`Dashboard exited ${code}: ${stderr}`)));
   }), 'Dashboard did not start');
+
+  await t.test('dashboard only accepts loopback host and same-origin browser requests', async () => {
+    const base = `http://127.0.0.1:${port}`;
+    // Fetch treats Host as a controlled header; use the native HTTP client
+    // for explicit authority tests against the local fixture.
+    const requestStatus = (headers) => new Promise((resolve, reject) => {
+      const req = request(base + '/api/config', { headers }, (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(await requestStatus({ Host: `localhost:${port}` }), 200);
+    assert.equal(await requestStatus({ Host: `unrelated.invalid:${port}` }), 403);
+    assert.equal((await fetch(base + '/api/config', { headers: { Origin: 'https://unrelated.invalid' } })).status, 403);
+    assert.equal((await fetch(base + '/api/config', { headers: { Origin: base } })).status, 200);
+    assert.equal((await fetch(base + '/api/config', { headers: { Origin: 'null' } })).status, 403);
+  });
+
+  await t.test('WebSocket handshake requires a same-origin browser request', async () => {
+    const status = (origin) => withTimeout(new Promise((resolve, reject) => {
+      const req = request(`http://127.0.0.1:${port}/ws`, {
+        headers: {
+          Origin: origin, Connection: 'Upgrade', Upgrade: 'websocket',
+          'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version': '13',
+        },
+      }, response => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      req.on('upgrade', (response, socket) => {
+        socket.destroy();
+        resolve(response.statusCode);
+      });
+      req.on('error', reject);
+      req.end();
+    }), 'WebSocket handshake timed out');
+    assert.equal(await status(`http://127.0.0.1:${port}`), 101);
+    assert.equal(await status('https://unrelated.invalid'), 403);
+  });
 
   await t.test('config API exposes only the dashboard display fields', async () => {
     const result = await (await fetch(`http://127.0.0.1:${port}/api/config`)).json();
