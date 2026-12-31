@@ -2,8 +2,8 @@ import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { watch } from 'chokidar';
-import { readFile, writeFile, readdir, unlink, mkdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { readFile, writeFile, readdir, unlink, mkdir, lstat, open } from 'node:fs/promises';
+import { constants, existsSync } from 'node:fs';
 import { resolve, join, extname, basename } from 'node:path';
 import type { WSContext } from 'hono/ws';
 
@@ -150,19 +150,47 @@ const SPECS_DIR = resolve(process.env.TORYO_SPECS_DIR || 'specs');
 
 /** Resolve a spec path and verify it stays within SPECS_DIR (prevents path traversal) */
 function safeSpecPath(id: string): string | null {
+  if (!id || /[\\/]/.test(id)) return null;
   const filePath = resolve(SPECS_DIR, `${id}.md`);
-  if (!filePath.startsWith(resolve(SPECS_DIR) + '/')) return null;
+  if (dirname(filePath) !== SPECS_DIR) return null;
   return filePath;
+}
+
+// Only regular files are editable specs. Check before opening, and on
+// platforms supporting O_NOFOLLOW refuse links even if replaced during open.
+async function specKind(filePath: string): Promise<'regular' | 'missing' | 'other'> {
+  try {
+    return (await lstat(filePath)).isFile() ? 'regular' : 'other';
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+    throw error;
+  }
+}
+
+const noFollow = (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0);
+async function readSpec(filePath: string): Promise<string> {
+  if (await specKind(filePath) !== 'regular') throw new Error('Spec not found');
+  const handle = await open(filePath, constants.O_RDONLY | noFollow);
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error('Spec not found');
+    return await handle.readFile('utf-8');
+  } finally {
+    await handle.close();
+  }
 }
 
 app.get('/api/specs', async (c) => {
   try {
     if (!existsSync(SPECS_DIR)) return c.json([]);
-    const files = await readdir(SPECS_DIR);
+    const files = await readdir(SPECS_DIR, { withFileTypes: true });
     const specs = [];
-    for (const file of files.filter((f) => extname(f) === '.md').sort()) {
-      const content = await readFile(join(SPECS_DIR, file), 'utf-8');
-      specs.push({ id: basename(file, '.md'), filename: file, content });
+    for (const file of files.filter((f) => f.isFile() && extname(f.name) === '.md').map(f => f.name).sort()) {
+      try {
+        const content = await readSpec(join(SPECS_DIR, file));
+        specs.push({ id: basename(file, '.md'), filename: file, content });
+      } catch {
+        // A disappearing or unreadable individual spec must not hide others.
+      }
     }
     return c.json(specs);
   } catch {
@@ -175,7 +203,7 @@ app.get('/api/specs/:id', async (c) => {
   const filePath = safeSpecPath(id);
   if (!filePath) return c.json({ error: 'Invalid spec ID' }, 400);
   try {
-    const content = await readFile(filePath, 'utf-8');
+    const content = await readSpec(filePath);
     return c.json({ id, filename: `${id}.md`, content });
   } catch {
     return c.json({ error: 'Spec not found' }, 404);
@@ -190,7 +218,20 @@ app.put('/api/specs/:id', async (c) => {
   if (!body.content) return c.json({ error: 'content is required' }, 400);
 
   await mkdir(SPECS_DIR, { recursive: true });
-  await writeFile(filePath, body.content, 'utf-8');
+  if (await specKind(filePath) === 'other') return c.json({ error: 'Not a regular spec' }, 409);
+  try {
+    const handle = await open(filePath, constants.O_WRONLY | constants.O_CREAT | noFollow);
+    try {
+      if (!(await handle.stat()).isFile()) return c.json({ error: 'Not a regular spec' }, 409);
+      await handle.truncate(0);
+      await handle.writeFile(body.content, 'utf-8');
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') return c.json({ error: 'Not a regular spec' }, 409);
+    throw error;
+  }
   return c.json({ id, filename: `${id}.md`, saved: true });
 });
 
@@ -202,9 +243,12 @@ app.post('/api/specs', async (c) => {
   await mkdir(SPECS_DIR, { recursive: true });
   const filePath = join(SPECS_DIR, `${safeId}.md`);
 
-  if (existsSync(filePath)) return c.json({ error: 'Spec already exists' }, 409);
-
-  await writeFile(filePath, body.content, 'utf-8');
+  try {
+    await writeFile(filePath, body.content, { encoding: 'utf-8', flag: 'wx' });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return c.json({ error: 'Spec already exists' }, 409);
+    throw error;
+  }
   return c.json({ id: safeId, filename: `${safeId}.md`, saved: true }, 201);
 });
 
@@ -213,6 +257,7 @@ app.delete('/api/specs/:id', async (c) => {
   const filePath = safeSpecPath(id);
   if (!filePath) return c.json({ error: 'Invalid spec ID' }, 400);
   try {
+    if (await specKind(filePath) === 'other') return c.json({ error: 'Not a regular spec' }, 409);
     await unlink(filePath);
     return c.json({ id, deleted: true });
   } catch {
