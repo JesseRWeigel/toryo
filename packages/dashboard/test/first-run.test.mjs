@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, mkdir, writeFile, readFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -81,6 +81,57 @@ test('a dashboard opened before the first run receives the first results without
     assert.equal((await (await fetch(url)).json()).content, 'updated sample');
     assert.equal((await fetch(url, { method: 'DELETE' })).status, 200);
     assert.equal((await fetch(url)).status, 404);
+  });
+
+  await t.test('spec API only exposes and edits regular spec files', async (subtest) => {
+    // Ordinary linked workspace notes are not owned by the spec editor.
+    const note = join(root, 'sample-note.md');
+    await writeFile(note, 'fixture note');
+    try {
+      await symlink(note, join(specs, 'linked.md'), 'file');
+      await symlink(join(root, 'not-created.md'), join(specs, 'dangling.md'), 'file');
+    } catch (error) {
+      if (error.code === 'EPERM' || error.code === 'ENOSYS') {
+        subtest.skip('Symlink creation unavailable');
+        return;
+      }
+      throw error;
+    }
+    const base = `http://127.0.0.1:${port}/api/specs`;
+    await mkdir(join(specs, 'directory.md'));
+    await writeFile(join(specs, 'real.md'), 'real spec');
+    assert.deepEqual(await (await fetch(base)).json(), [{ id: 'real', filename: 'real.md', content: 'real spec' }]);
+    assert.equal((await fetch(base + '/linked')).status, 404);
+    assert.equal((await fetch(base + '/linked', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'editor sample' }),
+    })).status, 409);
+    assert.equal(await readFile(note, 'utf8'), 'fixture note');
+    assert.equal((await fetch(base + '/dangling', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'editor sample' }),
+    })).status, 409);
+    assert.equal((await fetch(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'dangling', content: 'editor sample' }),
+    })).status, 409);
+    assert.equal((await fetch(base + '/linked', { method: 'DELETE' })).status, 409);
+    assert.equal((await fetch(base + '/real')).status, 200);
+    assert.equal((await fetch(base + '/real', { method: 'DELETE' })).status, 200);
+    // Concurrent creation must never overwrite the successful create.
+    const create = (content) => fetch(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'new-spec', content }),
+    });
+    const created = await Promise.all([create('sample one'), create('sample two')]);
+    assert.deepEqual(created.map(r => r.status).sort(), [201, 409]);
+    assert.equal(await readFile(join(specs, 'new-spec.md'), 'utf8'),
+      created[0].status === 201 ? 'sample one' : 'sample two');
+
   });
 
   const firstMetrics = { cyclesCompleted: 1, totalTasks: 1, successRate: 1, agents: {} };
