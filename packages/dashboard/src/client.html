@@ -857,17 +857,27 @@ Describe the task here.
       try {
         const res = await fetch('/api/specs');
         const specs = await res.json();
-        specsList.innerHTML = specs.length === 0
-          ? '<span style="color:#71717a;font-size:13px;">No specs yet. Click "+ New Spec" to create one.</span>'
-          : specs.map(s => `<button class="spec-chip" data-id="${s.id}" style="background:#27272a;border:1px solid #3f3f46;color:#e4e4e7;padding:4px 12px;border-radius:4px;cursor:pointer;font-size:13px;font-family:'Geist Mono',monospace;">${s.filename}</button>`).join('');
-        specsList.querySelectorAll('.spec-chip').forEach(btn => {
-          btn.onclick = () => openSpec(btn.dataset.id);
-        });
-      } catch { specsList.innerHTML = ''; }
+        specsList.replaceChildren();
+        if (specs.length === 0) {
+          const empty = document.createElement('span');
+          empty.style.cssText = 'color:#71717a;font-size:13px;';
+          empty.textContent = 'No specs yet. Click "+ New Spec" to create one.';
+          specsList.appendChild(empty);
+        }
+        for (const spec of specs) {
+          const button = document.createElement('button');
+          button.className = 'spec-chip';
+          button.dataset.id = spec.id;
+          button.style.cssText = "background:#27272a;border:1px solid #3f3f46;color:#e4e4e7;padding:4px 12px;border-radius:4px;cursor:pointer;font-size:13px;font-family:'Geist Mono',monospace;";
+          button.textContent = spec.filename;
+          button.onclick = () => openSpec(button.dataset.id);
+          specsList.appendChild(button);
+        }
+      } catch { specsList.replaceChildren(); }
     }
 
     async function openSpec(id) {
-      const res = await fetch(`/api/specs/${id}`);
+      const res = await fetch(`/api/specs/${encodeURIComponent(id)}`);
       const spec = await res.json();
       editingSpecId = id;
       specIdInput.value = id;
@@ -891,7 +901,7 @@ Describe the task here.
       const content = specContent.value;
       if (!id || !content) return;
       if (editingSpecId) {
-        await fetch(`/api/specs/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
+        await fetch(`/api/specs/${encodeURIComponent(id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
       } else {
         await fetch('/api/specs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, content }) });
       }
@@ -901,7 +911,7 @@ Describe the task here.
 
     deleteSpecBtn.onclick = async () => {
       if (!editingSpecId || !confirm(`Delete spec "${editingSpecId}"?`)) return;
-      await fetch(`/api/specs/${editingSpecId}`, { method: 'DELETE' });
+      await fetch(`/api/specs/${encodeURIComponent(editingSpecId)}`, { method: 'DELETE' });
       specEditor.style.display = 'none';
       editingSpecId = null;
       loadSpecs();
