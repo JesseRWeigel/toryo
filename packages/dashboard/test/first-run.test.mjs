@@ -19,9 +19,16 @@ function withTimeout(promise, description, timeout = 10000) {
 test('a dashboard opened before the first run receives the first results without a reload', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'toryo-dashboard-test-'));
   const output = join(root, 'not-yet-created');
+  const config = join(root, 'toryo.config.json');
+  await writeFile(config, JSON.stringify({
+    agents: {
+      builder: { adapter: 'codex', model: 'sample-model', tools: ['internal-tool'], extra: { token: 'synthetic-config-value' } },
+      reviewer: { adapter: 'ollama', strengths: ['review'], model: null },
+    },
+  }));
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
     cwd: new URL('..', import.meta.url),
-    env: { ...process.env, TORYO_DASH_PORT: '0', TORYO_OUTPUT_DIR: output },
+    env: { ...process.env, TORYO_DASH_PORT: '0', TORYO_OUTPUT_DIR: output, TORYO_CONFIG_FILE: config },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let socket;
@@ -46,6 +53,14 @@ test('a dashboard opened before the first run receives the first results without
     child.once('error', reject);
     child.once('exit', (code) => reject(new Error(`Dashboard exited ${code}: ${stderr}`)));
   }), 'Dashboard did not start');
+
+  await t.test('config API exposes only the dashboard display fields', async () => {
+    const result = await (await fetch(`http://127.0.0.1:${port}/api/config`)).json();
+    assert.deepEqual(result, { agents: {
+      builder: { adapter: 'codex', model: 'sample-model' },
+      reviewer: { adapter: 'ollama' },
+    } });
+  });
 
   const firstMetrics = { cyclesCompleted: 1, totalTasks: 1, successRate: 1, agents: {} };
   socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
