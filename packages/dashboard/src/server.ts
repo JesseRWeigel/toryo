@@ -214,8 +214,10 @@ app.put('/api/specs/:id', async (c) => {
   const id = c.req.param('id');
   const filePath = safeSpecPath(id);
   if (!filePath) return c.json({ error: 'Invalid spec ID' }, 400);
-  const body = await c.req.json<{ content: string }>();
-  if (!body.content) return c.json({ error: 'content is required' }, 400);
+  const body = await c.req.json<{ content?: unknown } | null>().catch(() => null);
+  if (typeof body?.content !== 'string' || !body.content) {
+    return c.json({ error: 'content must be a non-empty string' }, 400);
+  }
 
   await mkdir(SPECS_DIR, { recursive: true });
   if (await specKind(filePath) === 'other') return c.json({ error: 'Not a regular spec' }, 409);
@@ -236,8 +238,11 @@ app.put('/api/specs/:id', async (c) => {
 });
 
 app.post('/api/specs', async (c) => {
-  const body = await c.req.json<{ id: string; content: string }>();
-  if (!body.id || !body.content) return c.json({ error: 'id and content are required' }, 400);
+  const body = await c.req.json<{ id?: unknown; content?: unknown } | null>().catch(() => null);
+  if (typeof body?.id !== 'string' || !body.id ||
+      typeof body.content !== 'string' || !body.content) {
+    return c.json({ error: 'id and content must be non-empty strings' }, 400);
+  }
 
   const safeId = body.id.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
   await mkdir(SPECS_DIR, { recursive: true });

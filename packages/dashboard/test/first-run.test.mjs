@@ -83,6 +83,27 @@ test('a dashboard opened before the first run receives the first results without
     assert.equal((await fetch(url)).status, 404);
   });
 
+  await t.test('malformed spec requests cannot truncate or create files', async (subtest) => {
+    const base = `http://127.0.0.1:${port}/api/specs`;
+    const existing = join(specs, 'preserve.md');
+    subtest.after(() => rm(existing, { force: true }));
+    await writeFile(existing, 'original content');
+    const send = (url, method, body) => fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    for (const body of ['{"content":42}', '{"content":{}}', '{"content":[]}', '{', 'null']) {
+      const response = await send(base + '/preserve', 'PUT', body);
+      assert.equal(await readFile(existing, 'utf8'), 'original content');
+      assert.equal(response.status, 400);
+    }
+    for (const body of ['{', 'null', '{"id":42,"content":"text"}', '{"id":"bad","content":{}}']) {
+      assert.equal((await send(base, 'POST', body)).status, 400);
+    }
+    await assert.rejects(readFile(join(specs, 'bad.md')), { code: 'ENOENT' });
+  });
+
   await t.test('spec API only exposes and edits regular spec files', async (subtest) => {
     // Ordinary linked workspace notes are not owned by the spec editor.
     const note = join(root, 'sample-note.md');
