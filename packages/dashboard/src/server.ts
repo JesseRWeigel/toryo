@@ -60,11 +60,41 @@ interface GlobalMetrics {
   }>;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isCount(value: unknown): boolean {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isRange(value: unknown, max: number): boolean {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max;
+}
+
+// Match core's persisted metrics schema and check the optional rendering
+// fields too. A corrupt snapshot must not interrupt the independent results
+// table or replace the last valid metrics in connected browsers.
+function isMetrics(value: unknown): value is GlobalMetrics {
+  if (!isRecord(value) || !isCount(value.cyclesCompleted) || !isCount(value.totalTasks) ||
+      !isRange(value.successRate, 1) || (value.successCount !== undefined && !isCount(value.successCount)) ||
+      !isRecord(value.agents)) return false;
+  return Object.values(value.agents).every(agent =>
+    isRecord(agent) && typeof agent.agentId === 'string' &&
+    isCount(agent.tasksCompleted) && isRange(agent.avgScore, 10) &&
+    Array.isArray(agent.scores) && agent.scores.every(score => isRange(score, 10)) &&
+    isRange(agent.successRate, 1) &&
+    (agent.successCount === undefined || isCount(agent.successCount)) &&
+    (agent.trustScore == null || isRange(agent.trustScore, 1)) &&
+    (agent.autonomyLevel == null || typeof agent.autonomyLevel === 'string'));
+}
+
 async function readMetrics(): Promise<GlobalMetrics | null> {
   try {
     if (!existsSync(METRICS_FILE)) return null;
     const raw = await readFile(METRICS_FILE, 'utf-8');
-    return JSON.parse(raw);
+    const metrics: unknown = JSON.parse(raw);
+    return isMetrics(metrics) ? metrics : null;
   } catch {
     return null;
   }

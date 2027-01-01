@@ -253,4 +253,38 @@ test('a dashboard opened before the first run receives the first results without
     { timestamp: '2026-12-22T00:01:00Z', cycle: 4, task: 'task-skip', agent: 'agent-1', score: 0, status: 'skip', description: 'Not run' },
   ]);
 
+  await t.test('invalid dashboard metrics do not prevent REST or live results updating', async () => {
+    const invalid = { ...secondMetrics, agents: { builder: null } };
+    const metricsPath = join(output, 'metrics.json');
+    const rawMetrics = JSON.stringify(invalid);
+    await writeFile(metricsPath, rawMetrics);
+    const fresh = new Promise(resolve => {
+      const listener = ({ data }) => {
+        const next = JSON.parse(data);
+        if (next.type === 'state:full' && next.results?.some(row => row.task === 'task-after-invalid-metrics')) {
+          socket.removeEventListener('message', listener);
+          resolve(next);
+        }
+      };
+      socket.addEventListener('message', listener);
+    });
+    await appendFile(resultsPath, '2026-12-22T00:02:00Z\t5\ttask-after-invalid-metrics\tagent-1\t7.0\tkeep\tValid result\n');
+    const next = await withTimeout(fresh, 'Dashboard did not refresh results after invalid metrics');
+    const rest = await (await fetch(`http://127.0.0.1:${port}/api/metrics`)).json();
+    assert.deepEqual({ rest, live: next.metrics }, { rest: {}, live: null });
+    assert.equal(await readFile(metricsPath, 'utf8'), rawMetrics);
+    for (const corrupt of [
+      { ...secondMetrics, agents: [] },
+      { ...secondMetrics, successRate: '1' },
+      { ...secondMetrics, agents: { builder: { agentId: 'builder', tasksCompleted: 1, avgScore: '8', scores: [8], successRate: 1 } } },
+      { ...secondMetrics, agents: { builder: { agentId: 'builder', tasksCompleted: 1, avgScore: 8, scores: [8], successRate: 1, trustScore: 'high' } } },
+    ]) {
+      await writeFile(metricsPath, JSON.stringify(corrupt));
+      assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/api/metrics`)).json(), {});
+    }
+    const recovered = { ...secondMetrics, cyclesCompleted: 5, agents: { builder: { agentId: 'builder', tasksCompleted: 1, avgScore: 8, scores: [8], successRate: 1, trustScore: .8, autonomyLevel: 'guided' } } };
+    await writeFile(metricsPath, JSON.stringify(recovered));
+    assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/api/metrics`)).json(), recovered);
+  });
+
 });
