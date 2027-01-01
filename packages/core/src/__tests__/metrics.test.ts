@@ -151,6 +151,26 @@ describe('createMetrics', () => {
       expect(lines.length).toBe(4); // header + 3 rows
     });
 
+    it('preserves an interrupted ledger tail without swallowing the next result', async () => {
+      const m = createMetrics(tempDir);
+      await m.appendResult(makeRow());
+      const path = join(tempDir, 'results.tsv');
+      const interrupted = (await readFile(path, 'utf-8')) + '2026-03-19T10:01:00Z\t2\ttest-task';
+      await writeFile(path, interrupted);
+      await m.appendResult(makeRow({ cycle: 3 }));
+      expect(await m.loadResults()).toEqual([makeRow(), makeRow({ cycle: 3 })]);
+      expect((await readFile(path, 'utf-8')).startsWith(interrupted + '\n')).toBe(true);
+    });
+
+    it.each(['', 'timestamp\tcycle\ttask'])('completes a missing or interrupted header (%s)', async (partialHeader) => {
+      const m = createMetrics(tempDir);
+      await writeFile(join(tempDir, 'results.tsv'), partialHeader);
+      await m.appendResult(makeRow());
+      expect(await m.loadResults()).toEqual([makeRow()]);
+      expect((await readFile(join(tempDir, 'results.tsv'), 'utf-8')).split('\n')[0]).toBe(
+        'timestamp\tcycle\ttask\tagent\tscore\tstatus\tdescription');
+    });
+
     it('formats score with one decimal place', async () => {
       const m = createMetrics(tempDir);
       await m.appendResult(makeRow({ score: 8.123 }));
