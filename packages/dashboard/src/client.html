@@ -900,10 +900,18 @@ Describe the task here.
       const id = specIdInput.value.trim();
       const content = specContent.value;
       if (!id || !content) return;
-      if (editingSpecId) {
-        await fetch(`/api/specs/${encodeURIComponent(id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
-      } else {
-        await fetch('/api/specs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, content }) });
+      try {
+        const response = editingSpecId
+          ? await fetch(`/api/specs/${encodeURIComponent(id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) })
+          : await fetch('/api/specs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, content }) });
+        if (!response.ok) {
+          const failure = await response.json().catch(() => null);
+          alert(typeof failure?.error === 'string' ? failure.error : 'Could not save spec. Please try again.');
+          return;
+        }
+      } catch {
+        alert('Could not save spec. Check your connection and try again.');
+        return;
       }
       specEditor.style.display = 'none';
       loadSpecs();
