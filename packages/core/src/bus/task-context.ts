@@ -60,6 +60,10 @@ export function createTaskContext(
 
   const unsubscribe = bus.subscribe(taskId, (msg) => {
     if (iteratorClosed) return;
+    // A caller can supply correlation IDs, and other transports may also
+    // deliver stale or misrouted messages. Match both identity fields before
+    // forwarding an event or settling a task.
+    if (msg.taskId !== taskId || msg.taskName !== taskName) return;
 
     // Ignore the outbound request that we published ourselves — the caller
     // is only interested in responses, updates, streaming chunks, and

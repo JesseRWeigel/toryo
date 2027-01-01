@@ -37,6 +37,23 @@ describe('createTaskContext', () => {
     expect(result.result).toEqual({ answer: 42 });
   });
 
+  it('ignores messages with the same correlation ID but a different task name', async () => {
+    const bus = new InMemoryBus();
+    const taskId = 'shared-correlation';
+    const ctx = createTaskContext(bus, 'plan', null, { taskId });
+
+    bus.publish({ type: 'task:update', taskId, taskName: 'review', update: 'wrong' });
+    bus.publish({ type: 'task:cancel', taskId, taskName: 'review', reason: 'wrong' });
+    bus.publish({ type: 'task:response', taskId, taskName: 'review', ok: true, result: 'wrong' });
+    bus.publish({ type: 'task:update', taskId, taskName: 'plan', update: 'correct' });
+    bus.publish({ type: 'task:response', taskId, taskName: 'plan', ok: true, result: 'correct' });
+
+    const events: BusMessage[] = [];
+    for await (const ev of ctx) events.push(ev);
+    expect(events.map((event) => event.taskName)).toEqual(['plan', 'plan']);
+    expect((await ctx.result).result).toBe('correct');
+  });
+
   it('local cancellation wins over a synchronous worker response to cancel', async () => {
     const bus = new InMemoryBus();
     const taskId = 'cancel-race';
