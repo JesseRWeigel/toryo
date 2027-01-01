@@ -52,6 +52,19 @@ describe('createKnowledgeStore', () => {
       expect(data.entries[0].key).toBe('disk-key');
     });
 
+    it('retains refreshed knowledge when capacity is exceeded', async () => {
+      const store = createKnowledgeStore(tempDir, 2);
+      await store.set('a', 'obsolete', 'src');
+      await store.set('b', 'stale', 'src');
+      await store.set('a', 'refreshed', 'src');
+      expect((await store.getRecent(1))[0].key).toBe('a');
+      expect(await store.toContext()).toMatch(/refreshed[\s\S]*stale/);
+      await store.set('c', 'new', 'src');
+      expect(await store.get('b')).toBeNull();
+      expect((await store.get('a'))?.value).toBe('refreshed');
+      expect((await createKnowledgeStore(tempDir).getRecent(2)).map(e => e.key)).toEqual(['a', 'c']);
+    });
+
     it('creates output directory if it does not exist', async () => {
       const nestedDir = join(tempDir, 'deep', 'nested');
       const store = createKnowledgeStore(nestedDir);
@@ -190,6 +203,21 @@ describe('createKnowledgeStore', () => {
       const newIdx = ctx.indexOf('new-value');
       // Newest should appear first (after header)
       expect(newIdx).toBeLessThan(oldIdx);
+    });
+
+    it('includes older context if the newest entry cannot fit', async () => {
+      const store = createKnowledgeStore(tempDir);
+      await store.set('short', 'useful context', 'src');
+      await store.set('long', 'x'.repeat(500), 'src');
+      const ctx = await store.toContext(100);
+      expect(ctx).toContain('useful context');
+      expect(ctx.length).toBeLessThanOrEqual(100);
+    });
+
+    it('does not emit a header beyond the requested budget', async () => {
+      const store = createKnowledgeStore(tempDir);
+      await store.set('short', 'value', 'src');
+      expect(await store.toContext(5)).toBe('');
     });
 
     it('respects maxChars limit', async () => {
