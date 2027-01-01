@@ -614,7 +614,7 @@ Describe the task here.
         return;
       }
 
-      Object.values(metrics.agents).forEach(function(agent) {
+      Object.entries(metrics.agents).forEach(function([id, agent]) {
         var level = getAutonomyLevel(agent);
         var card = document.createElement('div');
         card.className = 'agent-card ' + level;
