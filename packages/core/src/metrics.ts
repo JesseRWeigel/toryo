@@ -75,12 +75,18 @@ export function createMetrics(outputDir: string) {
   async function appendResult(row: ResultRow): Promise<void> {
     await ensureDir();
 
-    // Create file with header if it doesn't exist
+    // Preserve interrupted rows: a new result must start on its own line.
+    // A missing/empty ledger needs a header, but other read errors must
+    // never be mistaken for permission to overwrite existing results.
+    let previous = '';
     try {
-      await readFile(resultsPath, 'utf-8');
-    } catch {
-      await writeFile(resultsPath, RESULTS_HEADER + '\n');
+      previous = await readFile(resultsPath, 'utf-8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
+    const prefix = RESULTS_HEADER.startsWith(previous)
+      ? RESULTS_HEADER.slice(previous.length) + '\n'
+      : previous.endsWith('\n') ? '' : '\n';
 
     const line = [
       row.timestamp,
@@ -93,7 +99,7 @@ export function createMetrics(outputDir: string) {
       row.description.replace(/[\t\n\r]/g, ' '),
     ].join('\t');
 
-    await appendFile(resultsPath, line + '\n');
+    await appendFile(resultsPath, prefix + line + '\n');
   }
 
   async function loadResults(): Promise<ResultRow[]> {
