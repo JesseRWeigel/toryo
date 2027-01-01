@@ -96,13 +96,11 @@ export function createKnowledgeStore(outputDir: string, maxEntries = DEFAULT_MAX
         tags,
       };
 
-      // Upsert: replace existing entry with same key, or append
+      // A refreshed entry is the newest write; keep it at the end so
+      // context selection and eviction follow update order.
       const idx = data.entries.findIndex((e) => e.key === key);
-      if (idx >= 0) {
-        data.entries[idx] = entry;
-      } else {
-        data.entries.push(entry);
-      }
+      if (idx >= 0) data.entries.splice(idx, 1);
+      data.entries.push(entry);
 
       // Evict oldest entries if over the limit
       if (maxEntries > 0 && data.entries.length > maxEntries) {
@@ -130,7 +128,7 @@ export function createKnowledgeStore(outputDir: string, maxEntries = DEFAULT_MAX
 
   async function getRecent(n: number): Promise<KnowledgeEntry[]> {
     const data = await load();
-    // Entries are in insertion order; return last N
+    // Entries are ordered by most recent write; return last N
     return data.entries.slice(-n);
   }
 
@@ -145,12 +143,13 @@ export function createKnowledgeStore(outputDir: string, maxEntries = DEFAULT_MAX
     for (let i = data.entries.length - 1; i >= 0; i--) {
       const e = data.entries[i];
       const line = `- **${e.key}** (${e.source}): ${e.value}`;
-      if (charCount + line.length + 1 > maxChars) break;
+      // A large entry should not hide older entries that still fit.
+      if (charCount + line.length + 1 > maxChars) continue;
       lines.push(line);
       charCount += line.length + 1; // +1 for newline
     }
 
-    return lines.join('\n');
+    return lines.length > 1 ? lines.join('\n') : '';
   }
 
   async function clear(): Promise<void> {
