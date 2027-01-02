@@ -145,7 +145,7 @@ export function createMetrics(outputDir: string) {
     passed: boolean,
     scoreWindow = 50,
   ): GlobalMetrics {
-    const existing: AgentMetrics = metrics.agents[agentId] ?? {
+    const existing: AgentMetrics = (Object.hasOwn(metrics.agents, agentId) ? metrics.agents[agentId] : undefined) ?? {
       agentId,
       tasksCompleted: 0,
       avgScore: 0,

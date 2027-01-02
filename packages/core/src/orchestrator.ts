@@ -55,10 +55,11 @@ export async function createOrchestrator(options: OrchestratorOptions) {
 
   // Load or initialize state
   let globalMetrics = await metrics.loadMetrics();
-  const agentStates: Record<string, AgentState> = {};
+  // Agent IDs are data keys, not properties of Object.prototype.
+  const agentStates: Record<string, AgentState> = Object.create(null);
 
   for (const id of Object.keys(config.agents)) {
-    const saved = globalMetrics.agents[id];
+    const saved = Object.hasOwn(globalMetrics.agents, id) ? globalMetrics.agents[id] : undefined;
     agentStates[id] = saved
       ? {
           id,
@@ -109,10 +110,10 @@ export async function createOrchestrator(options: OrchestratorOptions) {
     phase: PhaseName,
     taskReasoningEffort?: import('./types.js').ReasoningEffort,
   ): Promise<{ output: string; durationMs: number; infraFailure: boolean; error?: string }> {
-    const agentConfig = config.agents[agentId];
+    const agentConfig = Object.hasOwn(config.agents, agentId) ? config.agents[agentId] : undefined;
     if (!agentConfig) throw new Error(`Unknown agent: ${agentId}`);
 
-    const adapter = adapters[agentConfig.adapter];
+    const adapter = Object.hasOwn(adapters, agentConfig.adapter) ? adapters[agentConfig.adapter] : undefined;
     if (!adapter) throw new Error(`Unknown adapter: ${agentConfig.adapter}`);
 
     const state = agentStates[agentId];
