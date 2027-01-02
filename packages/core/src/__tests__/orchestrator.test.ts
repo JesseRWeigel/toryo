@@ -94,6 +94,21 @@ describe('createOrchestrator', () => {
     expect(await readFile(path, 'utf-8')).toBe(damaged);
   });
 
+  it.each(['constructor', 'toString', '__proto__'])('tracks configured agent %s as a literal identity across runs', async (id) => {
+    const config = makeConfig();
+    config.agents = { [id]: config.agents.worker, reviewer: config.agents.reviewer };
+    const adapters = { mock: createMockAdapter(), 'mock-scorer': createScoringAdapter(8) };
+    const task = {...TASK, phases: TASK.phases.map(p => p.agent === 'worker' ? {...p, agent: id} : p)};
+    const runner = await createOrchestrator({config, adapters, cwd: TEST_DIR});
+    expect(runner.getAgentStates()[id].tasksCompleted).toBe(0);
+    expect((await runner.run([task], 1, 1))[0].verdict).toBe('keep');
+    const resumed = await createOrchestrator({config, adapters, cwd: TEST_DIR});
+    expect(resumed.getAgentStates()[id].tasksCompleted).toBe(1);
+    expect((await resumed.run([task], 2, 1))[0].verdict).toBe('keep');
+    const metrics = JSON.parse(await readFile(join(OUTPUT_DIR, 'metrics.json'), 'utf-8'));
+    expect(metrics.agents[id].tasksCompleted).toBe(2);
+  });
+
   it('runs a single cycle with keep verdict', async () => {
     const config = makeConfig();
     const orchestrator = await createOrchestrator({

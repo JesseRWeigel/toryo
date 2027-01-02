@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 
 describe.skipIf(process.platform === 'win32')('CLI inline task execution', () => {
-  it.each([1, 2])('executes inline tasks through the CLI with %i requested cycle(s)', (cycles) => {
+  it.each([[1, 'coder'], [2, 'coder'], [2, 'constructor']] as const)('executes %i inline cycle(s) with agent %s through the CLI', (cycles, agentId) => {
     const dir = mkdtempSync(join(tmpdir(), 'toryo-inline-task-'));
     try {
       const bin = join(dir, 'bin');
@@ -33,7 +33,7 @@ if (index === -1) {
 }
 `, { mode: 0o755 });
       writeFileSync(join(dir, 'toryo.config.json'), JSON.stringify({
-        agents: { coder: { adapter: 'codex', strengths: ['code', 'review'], timeout: 10 } },
+        agents: { [agentId]: { adapter: 'codex', strengths: ['code', 'review'], timeout: 10 } },
         tasks: [{ id: 'short', name: 'Short', description: 'Synthetic task' }],
         ratchet: { maxRetries: 0, gitStrategy: 'none' },
         delayBetweenCycles: 1,
@@ -62,6 +62,8 @@ if (index === -1) {
       const report = JSON.parse(readFileSync(join(reviewDir, reports[0]), 'utf8'));
       expect(report.task).toBe('short');
       expect(report.review).toMatchObject({ score: 8, verdict: 'pass' });
+      const metrics = JSON.parse(readFileSync(join(dir, '.toryo', 'metrics.json'), 'utf8'));
+      expect(metrics.agents[agentId].tasksCompleted).toBe(cycles);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
