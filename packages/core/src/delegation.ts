@@ -108,6 +108,12 @@ export function createDelegation(config: Partial<DelegationConfig> = {}) {
       review: ['review', 'score', 'quality', 'audit', 'check', 'qa'],
     };
 
+    // Apply the same trust filter to both scored selection and fallback.
+    const eligibleAgents = Object.entries(agents).filter(([id]) => {
+      const state = Object.hasOwn(states, id) ? states[id] : undefined;
+      return !state || state.tasksCompleted < 5 || computeTrust(state) >= 0.4;
+    });
+
     // Score each agent per dimension: count how many synonyms match their strengths
     for (const [dimension] of dimensions) {
       const terms = synonyms[dimension] ?? [dimension];
@@ -117,12 +123,8 @@ export function createDelegation(config: Partial<DelegationConfig> = {}) {
       let bestTrust = -1;
       let bestHasExact = false;
 
-      for (const [id, agent] of Object.entries(agents)) {
-        const state = states[id];
-        // Skip agents with very low trust if they have enough history
-        if (state && state.tasksCompleted >= 5 && computeTrust(state) < 0.4) {
-          continue;
-        }
+      for (const [id, agent] of eligibleAgents) {
+        const state = Object.hasOwn(states, id) ? states[id] : undefined;
 
         // Count how many synonyms match any of this agent's strengths
         const matchCount = terms.filter((t) =>
@@ -152,8 +154,9 @@ export function createDelegation(config: Partial<DelegationConfig> = {}) {
       if (bestId) return bestId;
     }
 
-    // Fallback: first agent
-    return Object.keys(agents)[0];
+    // Prefer an eligible agent even when no strengths match. If every agent
+    // is below the trust threshold, preserve the supervised first-agent fallback.
+    return eligibleAgents[0]?.[0] ?? Object.keys(agents)[0];
   }
 
   function updateState(

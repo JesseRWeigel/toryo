@@ -341,6 +341,20 @@ describe('createDelegation', () => {
       expect(agent).toBe('agent_y');
     });
 
+    it('does not fall back to a low-trust agent when an eligible unmatched agent exists', () => {
+      const d = createDelegation();
+      const unmatched = {
+        first: { ...agents.senku, id: 'first', strengths: ['unrelated'] },
+        second: { ...agents.bulma, id: 'second', strengths: ['unrelated'] },
+      };
+      const states = { first: makeState({ id: 'first', tasksCompleted: 10, avgScore: 2 }) };
+      expect(d.selectAgent(makeSpec(), unmatched, states)).toBe('second');
+      expect(d.selectAgent(makeSpec(), unmatched, {})).toBe('first');
+      expect(d.selectAgent(makeSpec(), unmatched, {
+        ...states, second: makeState({ id: 'second', tasksCompleted: 10, avgScore: 2 }),
+      })).toBe('first');
+    });
+
     it('falls back to first agent when no strengths match', () => {
       const d = createDelegation();
       const states: Record<string, AgentState> = {};
