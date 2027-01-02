@@ -64,7 +64,7 @@ describe('truncate', () => {
 
   it('strips empty lines at the start', () => {
     const text = '\n\n\nActual content\n' + 'x'.repeat(200);
-    const result = truncate(text, { maxChars: 50 });
+    const result = truncate(text, { maxChars: 100 });
     expect(result).toContain('Actual content');
   });
 
@@ -72,6 +72,29 @@ describe('truncate', () => {
     const text = '---\nReal content\n' + 'x'.repeat(200);
     const result = truncate(text, { maxChars: 50 });
     expect(result).not.toMatch(/^---/);
+  });
+
+  it('accounts for the marker inside the requested budget', () => {
+    const text = 'A'.repeat(500) + 'Z'.repeat(500);
+    const result = truncate(text, { maxChars: 100 });
+    expect(result.length).toBeLessThanOrEqual(100);
+    expect(result.startsWith('A')).toBe(true);
+    expect(result.endsWith('Z')).toBe(true);
+  });
+
+  it('never emits the complete text when the tail allowance is zero', () => {
+    const text = 'A'.repeat(500) + 'Z'.repeat(500);
+    const result = truncate(text, { maxChars: 100, headChars: 20, tailChars: 0 });
+    expect(result.length).toBeLessThanOrEqual(100);
+    expect(result).not.toContain('Z');
+  });
+
+  it('bounds tiny budgets and oversized custom head/tail allowances', () => {
+    const text = 'A'.repeat(500) + 'Z'.repeat(500);
+    expect(truncate(text, { maxChars: 0 })).toBe('');
+    expect(truncate(text, { maxChars: 2 })).toBe('AA');
+    expect(truncate(text, { maxChars: 100, headChars: 200, tailChars: 200 }).length)
+      .toBeLessThanOrEqual(100);
   });
 
   it('handles empty string', () => {
@@ -104,7 +127,7 @@ describe('truncateForPhase', () => {
     const longText = 'x'.repeat(7000);
     const result = truncateForPhase(longText);
     expect(result).toContain('[... truncated for context ...]');
-    expect(result.length).toBeLessThan(7000);
+    expect(result.length).toBeLessThanOrEqual(6000);
   });
 
   it('accepts custom maxChars', () => {

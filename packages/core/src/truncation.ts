@@ -28,12 +28,13 @@ export function truncate(
   options: TruncateOptions,
 ): string {
   const {
-    maxChars,
+    maxChars: requestedMax,
     skipHeaderLines = 0,
     headChars,
     tailChars,
   } = options;
 
+  const maxChars = Number.isFinite(requestedMax) ? Math.max(0, Math.floor(requestedMax)) : 0;
   if (text.length <= maxChars) return text;
 
   // Skip boilerplate header lines
@@ -52,15 +53,21 @@ export function truncate(
   if (cleaned.length <= maxChars) return cleaned;
 
   // Split into head + tail, with a marker in between
-  const head = headChars ?? Math.floor(maxChars * 0.6);
-  const tail = tailChars ?? Math.floor(maxChars * 0.35);
   const marker = '\n\n[... truncated for context ...]\n\n';
 
-  return (
-    cleaned.slice(0, head) +
-    marker +
-    cleaned.slice(-tail)
-  );
+  // The marker itself consumes budget. For tiny budgets keep a bounded
+  // prefix rather than emitting a marker larger than the allowance.
+  if (maxChars <= marker.length) return cleaned.slice(0, maxChars);
+  const available = maxChars - marker.length;
+  const clamp = (n: number) => Number.isFinite(n) ? Math.min(available, Math.max(0, Math.floor(n))) : 0;
+  let head = clamp(headChars ?? Math.floor(maxChars * 0.6));
+  let tail = clamp(tailChars ?? Math.floor(maxChars * 0.35));
+  if (head + tail > available) {
+    head = Math.floor(available * head / (head + tail));
+    tail = available - head;
+  }
+  // slice(-0) is slice(0), not an empty suffix.
+  return cleaned.slice(0, head) + marker + (tail > 0 ? cleaned.slice(-tail) : '');
 }
 
 function isBoilerplate(line: string): boolean {
