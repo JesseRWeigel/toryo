@@ -52,6 +52,9 @@ export function parseSpec(content: string, defaultId: string): TaskSpec | null {
   const match = content.match(FRONTMATTER_RE);
 
   if (!match) {
+    // An opening delimiter without a closing delimiter is malformed metadata,
+    // not a plain task. Never fall back to auto-routing incomplete assignments.
+    if (/^\uFEFF?---(?:\r?\n|$)/.test(content)) return null;
     // No frontmatter — treat entire content as description
     return {
       id: defaultId,
