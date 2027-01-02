@@ -168,6 +168,16 @@ name: Task
     expect(spec!.acceptanceCriteria).toEqual(['Criterion A']);
   });
 
+  it.each(['\n', '\r\n'])('rejects an unterminated frontmatter block (%j)', (eol) => {
+    const content = '\uFEFF' + ['---', 'phases:', '  execute: coder', 'Task body'].join(eol);
+    expect(parseSpec(content, 'bad-frontmatter')).toBeNull();
+  });
+
+  it('keeps separator lines inside a plain Markdown task', () => {
+    const content = 'Task description\n\n---\nMore details';
+    expect(parseSpec(content, 'plain-task')?.description).toBe(content);
+  });
+
   it('returns null for invalid YAML frontmatter', () => {
     const content = `---
 : invalid: yaml: [[[
