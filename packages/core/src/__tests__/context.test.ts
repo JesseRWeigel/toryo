@@ -67,6 +67,33 @@ describe('gatherProjectContext', () => {
     expect(result).toContain('package.json');
   });
 
+  it('excludes literal route-group paths containing regex punctuation', async () => {
+    const dir = join(TEST_DIR, 'src', '(private)', '[account]');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'details.ts'), 'export const fixture = "private fixture";');
+    const result = await gatherProjectContext({ exclude: ['src/(private)/**'] }, TEST_DIR);
+    expect(result).not.toContain('details.ts');
+    expect(result).not.toContain('private fixture');
+    expect(result).toContain('index.ts');
+  });
+
+  it('includes literal bracketed dynamic routes and plus signs', async () => {
+    const dir = join(TEST_DIR, 'src', '[id]');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'a+b.ts'), 'export const selected = true;');
+    await writeFile(join(dir, 'ab.ts'), 'export const other = true;');
+    const result = await gatherProjectContext({ include: ['src/[id]/a+b.ts'] }, TEST_DIR);
+    expect(result).toContain('a+b.ts');
+    expect(result).toContain('selected = true');
+    expect(result).not.toContain('ab.ts');
+  });
+
+  it('does not treat an unmatched literal bracket as invalid regex', async () => {
+    await writeFile(join(TEST_DIR, 'fixture[.ts'), 'export const literal = true;');
+    const result = await gatherProjectContext({ include: ['fixture[.ts'] }, TEST_DIR);
+    expect(result).toContain('literal = true');
+  });
+
   it('shows line counts in file tree', async () => {
     const result = await gatherProjectContext({}, TEST_DIR);
     expect(result).toMatch(/index\.ts \(\d+ lines\)/);

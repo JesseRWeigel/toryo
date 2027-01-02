@@ -14,6 +14,9 @@ describe.skipIf(process.platform === 'win32')('CLI inline task execution', () =>
       const bin = join(dir, 'bin');
       const marker = join(dir, 'mock-calls.jsonl');
       mkdirSync(bin);
+      mkdirSync(join(dir, 'src', '(private)', '[account]'), { recursive: true });
+      writeFileSync(join(dir, 'src', '(private)', '[account]', 'details.ts'), 'export const fictional = "excluded fixture";');
+      writeFileSync(join(dir, 'src', 'main.ts'), 'export const included = true;');
       // Never call a real provider; the fixture supplies a structured review
       // referencing only the evidence generated in this temporary directory.
       writeFileSync(join(bin, 'codex'), `#!/usr/bin/env node
@@ -34,6 +37,7 @@ if (index === -1) {
         tasks: [{ id: 'short', name: 'Short', description: 'Synthetic task' }],
         ratchet: { maxRetries: 0, gitStrategy: 'none' },
         delayBetweenCycles: 1,
+        context: { projectDir: 'src', exclude: ['(private)/**'] },
       }));
       const result = spawnSync(process.execPath, [cli, 'run', '--cycles', String(cycles)], {
         cwd: dir,
@@ -49,6 +53,9 @@ if (index === -1) {
       expect(calls.map(call => call.review)).toEqual(Array.from({ length: cycles }, () => [false, false, false, true]).flat());
       if (cycles === 2) expect(calls[4].time - calls[3].time).toBeGreaterThanOrEqual(1000);
       expect(calls.slice(0, 3).every(call => call.prompt.includes('Synthetic task'))).toBe(true);
+      expect(calls.some(call => call.prompt.includes('included = true'))).toBe(true);
+      expect(calls.every(call => !call.prompt.includes('excluded fixture'))).toBe(true);
+      expect(calls.every(call => !call.prompt.includes('details.ts'))).toBe(true);
       const reviewDir = join(dir, '.toryo', 'reviews');
       const reports = readdirSync(reviewDir);
       expect(reports).toHaveLength(cycles);
